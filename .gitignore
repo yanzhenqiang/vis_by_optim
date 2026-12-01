@@ -1,0 +1,24 @@
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Node / deps
+node_modules/
+npm-debug.log*
+
+# Runtime / temp
+*.log
+*.pid
+/tmp/
+/temp/
+*.tmp
+
+# Browser snapshots & tooling caches
+/data/tool/browser_snapshots/
+/data/user/plugins/
+/data/user/mcps/
+
+# Trae local state
+.trae/

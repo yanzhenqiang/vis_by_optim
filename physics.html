@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="用优化目标生成匀变速直线运动和匀速圆周运动的动态物理讲义。">
+  <title>OptiPlay Physics — 运动即优化</title>
+  <link rel="stylesheet" href="style.css?v=8">
+  <script src="engine.js?v=11" defer></script>
+  <script src="physics.js?v=18" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="./" aria-label="OptiPlay 首页">
+        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span><strong>OptiPlay Physics</strong><small>MOTION AS AN OPTIMIZATION PROBLEM</small></span>
+      </a>
+      <div class="live-status"><span class="live-dot"></span><span id="engineStatus">SOLVER LIVE</span></div>
+    </header>
+
+    <main class="workspace">
+      <section class="stage-panel" aria-label="物理场景画布">
+        <div class="stage-heading">
+          <div>
+            <p class="eyebrow">EXPERIMENT 02 / 运动学</p>
+            <h1 id="sceneTitle">匀变速直线运动</h1>
+          </div>
+          <div class="stage-actions">
+            <button class="button button-secondary" id="resetBtn" type="button">重置</button>
+            <button class="button button-primary" id="pauseBtn" type="button">暂停</button>
+          </div>
+        </div>
+
+        <div class="canvas-frame">
+          <canvas id="physicsCanvas" width="960" height="600" aria-label="物理场景。下方控制面板可切换匀变速直线运动与匀速圆周运动。"></canvas>
+          <div class="canvas-caption"><span id="modeCaption">UNIFORM ACCELERATION</span><span id="solveTime">0.0 ms / solve</span></div>
+        </div>
+
+        <div class="stage-footer">
+          <div class="legend" aria-label="图例">
+            <span><i class="legend-player"></i>位置</span>
+            <span><i class="legend-enemy"></i>加速度 / 向心</span>
+            <span><i class="legend-pickup"></i>解析参考</span>
+            <span><i class="legend-plan"></i>未来轨迹</span>
+          </div>
+          <p><kbd>空格</kbd> 暂停 / 继续</p>
+        </div>
+      </section>
+
+      <aside class="control-panel" aria-label="场景控制面板">
+        <section class="panel-section">
+          <div class="section-title"><span>01</span><h2>选择场景</h2></div>
+          <div class="scene-tabs" role="tablist" aria-label="物理场景">
+            <button class="scene-tab is-active" type="button" role="tab" aria-selected="true" data-scene="accel">匀变速直线</button>
+            <button class="scene-tab" type="button" role="tab" aria-selected="false" data-scene="orbit">匀速圆周</button>
+            <button class="scene-tab" type="button" role="tab" aria-selected="false" data-scene="field">磁场偏转</button>
+            <button class="scene-tab" type="button" role="tab" aria-selected="false" data-scene="friction">摩擦双体</button>
+            <button class="scene-tab" type="button" role="tab" aria-selected="false" data-scene="induction">电磁感应</button>
+          </div>
+          <p class="section-copy" id="sceneCopy"></p>
+        </section>
+
+        <section class="panel-section objective-section">
+          <div class="section-title"><span>02</span><h2>运动 = 优化目标</h2></div>
+          <div class="formula"><span>min</span><strong id="formulaText"></strong></div>
+          <div class="variable-key" id="keyText"></div>
+        </section>
+
+        <section class="panel-section">
+          <div class="section-title"><span>03</span><h2>实时能量分解</h2></div>
+          <div class="energy-list" id="energyList"></div>
+          <p class="layout-readout">标注布局能量 <output id="energyLabels">0.00</output><span>同一求解器</span></p>
+        </section>
+
+        <section class="panel-section">
+          <div class="section-title"><span>04</span><h2>测量值</h2></div>
+          <div class="readout-grid" id="readoutGrid"></div>
+        </section>
+
+        <section class="panel-section controls-section">
+          <div class="section-title"><span>05</span><h2>控制</h2></div>
+          <label class="range-control" for="scaleInput">
+            <span>时间倍率 <output id="scaleValue">1.0×</output></span>
+            <input id="scaleInput" type="range" min="0.2" max="2" step="0.1" value="1">
+          </label>
+          <label class="range-control" for="fieldInput">
+            <span>磁感应强度 B <output id="fieldValue">1.0×</output></span>
+            <input id="fieldInput" type="range" min="0.6" max="2" step="0.1" value="1">
+          </label>
+          <label class="toggle-control" for="chargeInput">
+            <span><strong>正电荷</strong><small>关闭则以负电荷反向偏转</small></span>
+            <input id="chargeInput" type="checkbox" checked>
+            <i aria-hidden="true"></i>
+          </label>
+          <label class="range-control" for="muInput">
+            <span>滑块与木板摩擦系数 μ <output id="muValue">0.20</output></span>
+            <input id="muInput" type="range" min="0.1" max="0.5" step="0.05" value="0.2">
+          </label>
+          <label class="range-control" for="forceInput">
+            <span>恒力 F <output id="forceValue">2.0 N</output></span>
+            <input id="forceInput" type="range" min="1" max="4" step="0.5" value="2">
+          </label>
+          <label class="toggle-control" for="switchInput">
+            <span><strong>开关 S 闭合</strong><small>闭合时电容被短路</small></span>
+            <input id="switchInput" type="checkbox" checked>
+            <i aria-hidden="true"></i>
+          </label>
+          <label class="toggle-control" for="vectorsInput">
+            <span><strong>显示矢量</strong><small>速度、加速度与向心方向</small></span>
+            <input id="vectorsInput" type="checkbox" checked>
+            <i aria-hidden="true"></i>
+          </label>
+          <label class="toggle-control" for="labelsInput">
+            <span><strong>显示标注</strong><small>数值标签位置实时求解</small></span>
+            <input id="labelsInput" type="checkbox" checked>
+            <i aria-hidden="true"></i>
+          </label>
+          <label class="toggle-control" for="graphInput">
+            <span><strong>v–t 图像</strong><small>优化结果应长成一条直线</small></span>
+            <input id="graphInput" type="checkbox" checked>
+            <i aria-hidden="true"></i>
+          </label>
+        </section>
+
+        <div class="panel-note"><span>NOTE</span><p>画面里没有任何运动学公式。位置由速度积分而来，速度由“目标函数最小”解出，公式只是结果的另一种写法。</p></div>
+      </aside>
+    </main>
+
+    <section class="system-strip" aria-label="物理目标的映射">
+      <article><span>01 / KINEMATICS</span><h2>加速度 = 目标</h2><p>惩罚相邻速度差偏离 a₀，v–t 图自己长成一条直线。</p></article>
+      <article><span>02 / GEOMETRY</span><h2>圆周 = 约束</h2><p>圆心距离恒定、速率恒定、速度无径向分量，轨迹自然成圆。</p></article>
+      <article><span>03 / LAYOUT</span><h2>标注 = 优化</h2><p>箭头、角度、数值标签与图形的关系也交给同一个求解器。</p></article>
+    </section>
+
+    <footer class="page-footer"><span>ZERO DEPENDENCIES · CANVAS 2D · ADAM OPTIMIZER</span><span>没有公式驱动，只有目标函数。</span></footer>
+  </div>
+</body>
+</html>

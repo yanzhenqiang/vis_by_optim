@@ -1,0 +1,1812 @@
+(() => {
+  "use strict";
+
+  const { AccelSolver, OrbitSolver, LorentzSolver, FrictionSolver, InductionSolver, solveScene } = window.OptiEngine;
+  const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+
+  const WIDTH = 960;
+  const HEIGHT = 600;
+  const PX_PER_M = 68;
+  const canvas = document.getElementById("physicsCanvas");
+  const ctx = canvas.getContext("2d");
+
+  const ui = {
+    reset: document.getElementById("resetBtn"),
+    pause: document.getElementById("pauseBtn"),
+    status: document.getElementById("engineStatus"),
+    statusWrap: document.querySelector(".live-status"),
+    title: document.getElementById("sceneTitle"),
+    copy: document.getElementById("sceneCopy"),
+    formula: document.getElementById("formulaText"),
+    keys: document.getElementById("keyText"),
+    caption: document.getElementById("modeCaption"),
+    solveTime: document.getElementById("solveTime"),
+    energyList: document.getElementById("energyList"),
+    energyLabels: document.getElementById("energyLabels"),
+    readouts: document.getElementById("readoutGrid"),
+    scale: document.getElementById("scaleInput"),
+    scaleValue: document.getElementById("scaleValue"),
+    field: document.getElementById("fieldInput"),
+    fieldValue: document.getElementById("fieldValue"),
+    charge: document.getElementById("chargeInput"),
+    mu: document.getElementById("muInput"),
+    muValue: document.getElementById("muValue"),
+    force: document.getElementById("forceInput"),
+    forceValue: document.getElementById("forceValue"),
+    switchInput: document.getElementById("switchInput"),
+    vectors: document.getElementById("vectorsInput"),
+    labels: document.getElementById("labelsInput"),
+    graph: document.getElementById("graphInput"),
+    tabs: Array.from(document.querySelectorAll(".scene-tab")),
+  };
+
+  const TRACK = { x0: 92, x1: 880, y: 430, distance: 40 };
+  const CIRCLE = { x: 470, y: 330, radius: 170, meters: 2.5, speed: 2.0 };
+  const ACCEL = { v0: 2.0, a: 1.5 };
+  const ORBIT_SPEED_PX = CIRCLE.speed * PX_PER_M;
+  const GRAPH = { x: 712, y: 92, w: 192, h: 122, tMax: 8 };
+
+  const FIELD = { x: 220, y: 120, w: 520, h: 390 };
+  const ENTRY = { x: 70, y: 300 };
+  const FIELD_SPEED = 150;
+  const OMEGA_BASE = FIELD_SPEED / 80;
+
+  const FRICTION = {
+    massBlock: 1, massBoard: 2, gravity: 9.8,
+    blockWidth: 0.8, blockHeight: 0.5, boardWidth: 4.0, boardHeight: 0.2,
+    originX: 96, groundY: 430, initialSpeed: 3.0, startBoardX: 5.0,
+  };
+
+  const INDUCTION = {
+    railTop: 300, railBottom: 400, leftX: 110, rightX: 906,
+    rodStartX: 420, pxPerMeter: 36, maxX: 12.5,
+    mass: 1, capacitance: 2, field: 1, length: 1, resistance: 1,
+  };
+
+  const FONT_SMALL = "9px ui-monospace, SFMono-Regular, Consolas, monospace";
+  const FONT_TAG = "10px ui-monospace, SFMono-Regular, Consolas, monospace";
+
+  const CONFIG = {
+    accel: {
+      title: "匀变速直线运动",
+      caption: "UNIFORM ACCELERATION",
+      copy: "小车以 v₀ = 2.0 m/s 出发，加速度 a = 1.5 m/s²。求解器不知道公式，只知道“加速度应当恒定”。",
+      formula: "Σₖ w₁‖(vₖ₊₁ − vₖ)/Δt − a₀‖²<br>+ w₂‖vₖ − v_ref‖² + w₃·越界",
+      keys: [["motion", "加速度项"], ["constraint", "参考速度"], ["behavior", "终点"]],
+      energies: [["accel", "加速度恒定"], ["track", "参考速度"], ["bound", "终点约束"]],
+      energyScale: 1,
+      readouts: [
+        ["时间", "t", "s"], ["位置", "x", "m"], ["速度", "v", "m/s"], ["加速度", "a", "m/s²"],
+      ],
+    },
+    orbit: {
+      title: "匀速圆周运动",
+      caption: "UNIFORM CIRCULAR MOTION",
+      copy: "半径 R = 2.5 m，速率 v = 2.0 m/s。目标只有三条：到圆心距离恒定、速率恒定、速度沿切线。",
+      formula: "Σₖ w₁(‖pₖ − c‖ − R)²<br>+ w₂(‖vₖ‖ − v₀)² + w₃(vₖ·u_r)²",
+      keys: [["constraint", "圆约束"], ["behavior", "速率"], ["plan", "切向"]],
+      energies: [["circle", "圆约束"], ["speed", "速率恒定"], ["tangent", "切向约束"]],
+      energyScale: 40,
+      readouts: [
+        ["时间", "t", "s"], ["角度", "θ", "°"], ["速率", "v", "m/s"],
+        ["角速度", "ω", "rad/s"], ["向心加速度", "ac", "m/s²"], ["圈数", "n", "圈"],
+      ],
+    },
+    field: {
+      title: "磁场中的偏转",
+      caption: "MAGNETIC DEFLECTION",
+      copy: "带电粒子垂直进入匀强磁场。求解器只知道：速度每一步都要绕固定角度旋转，速率保持不变；离场后不再受力。",
+      formula: "Σₖ w₁‖vₖ₊₁ − R(Δθ)·vₖ‖²<br>+ w₂(‖vₖ‖ − v₀)²",
+      keys: [["constraint", "速度旋转"], ["behavior", "速率不变"], ["plan", "离场匀速"]],
+      energies: [["lorentz", "速度旋转"], ["speed", "速率不变"]],
+      energyScale: 1,
+      readouts: [
+        ["时间", "t", "s"], ["速率", "v", "m/s"], ["半径", "r", "m"],
+        ["角速度", "ω", "rad/s"], ["周期", "T", "s"], ["偏转角", "φ", "°"],
+      ],
+    },
+    friction: {
+      title: "木板与滑块的摩擦",
+      caption: "TWO-BODY FRICTION",
+      copy: "滑块以 v₀ 滑上木板，木板放在光滑地面上。两者之间的摩擦力总与相对滑动反向；求解器不解共同速度，只让两个受力残差尽可能小。",
+      formula: "Σₖ ‖m₁a₁ − fₖ‖² + ‖m₂a₂ + fₖ‖²<br>fₖ = −μ m₁ g·tanh((v₁ − v₂)/ε)",
+      keys: [["motion", "滑块受力"], ["constraint", "木板受力"], ["behavior", "摩擦方向"]],
+      energies: [["block", "滑块残差"], ["board", "木板残差"]],
+      energyScale: 1,
+      readouts: [
+        ["时间", "t", "s"], ["滑块速度", "v1", "m/s"], ["木板速度", "v2", "m/s"],
+        ["相对速度", "vr", "m/s"], ["相对位移", "srel", "m"], ["摩擦力", "f", "N"],
+      ],
+    },
+    induction: {
+      title: "电磁感应 · 2024 全国甲卷 12 题",
+      caption: "ELECTROMAGNETIC INDUCTION",
+      copy: "金属棒在恒力 F 下切割磁感线：安培力随速度增大，合力最终归零。求解器不知道 v₀ = FR/(B²L²)，只知道每一步“力 = ma”和回路的残差要最小。断开 S 后电容串入回路，棒将一直加速。",
+      formula: "S 闭合：Σₖ ‖m aₖ − (F − B²L²vₖ/R)‖²<br>S 断开：Σₖ [力残差²<br>+ 0.3·(Rİₖ + Iₖ/C − BL aₖ)²]",
+      keys: [["motion", "恒力 F"], ["constraint", "安培阻力"], ["behavior", "电容充电"]],
+      energies: [["residual", "牛顿定律残差"]],
+      energyScale: 1,
+      readouts: [
+        ["时间", "t", "s"], ["速度", "v", "m/s"], ["加速度", "a", "m/s²"], ["电流", "I", "A"],
+        ["安培力", "FA", "N"], ["终端速度", "v0", "m/s"], ["外力功率", "PF", "W"], ["电阻功率", "PR", "W"],
+      ],
+    },
+  };
+
+  const accelSolver = new AccelSolver({ horizon: 10, timeStep: 0.05 });
+  const orbitSolver = new OrbitSolver({ horizon: 12, timeStep: 0.05 });
+  const lorentzSolver = new LorentzSolver({ horizon: 12, timeStep: 0.05 });
+  const frictionSolver = new FrictionSolver({ horizon: 8, timeStep: 0.05 });
+  const inductionSolver = new InductionSolver({ horizon: 10, timeStep: 0.05 });
+
+  let scene = "accel";
+  let accelState = null;
+  let orbitState = null;
+  let fieldState = null;
+  let frictionState = null;
+  let inductionState = null;
+  let warmAccel = null;
+  let warmOrbit = null;
+  let warmField = null;
+  let warmInduction = null;
+  let solution = null;
+  let running = true;
+  let solveMs = 0;
+  let previousTime = performance.now();
+  let frames = 0;
+
+  let dynamicWarm = null;
+  let dynamicEnergy = 0;
+  let staticCache = { key: "", result: null };
+
+  const trackX = (meters) => TRACK.x0 + (meters / TRACK.distance) * (TRACK.x1 - TRACK.x0);
+  const graphValueMax = () => {
+    if (scene === "accel") return 14;
+    if (scene === "friction") return 4;
+    if (scene === "induction") return 6;
+    return 3;
+  };
+  const chargeSign = () => (ui.charge.checked ? 1 : -1);
+  const fieldStrength = () => Number(ui.field.value || 1);
+  const pointInField = (point) => point.x >= FIELD.x && point.x <= FIELD.x + FIELD.w
+    && point.y >= FIELD.y && point.y <= FIELD.y + FIELD.h;
+
+  const frictionX = (meters) => FRICTION.originX + meters * PX_PER_M;
+  const inductionRodX = (meters) => INDUCTION.rodStartX + meters * INDUCTION.pxPerMeter;
+
+  function createFrictionState() {
+    const blockX = FRICTION.startBoardX - FRICTION.boardWidth / 2
+      + FRICTION.blockWidth / 2 + 0.15;
+    return {
+      t: 0,
+      blockX,
+      boardX: FRICTION.startBoardX,
+      velocityBlock: FRICTION.initialSpeed,
+      velocityBoard: 0,
+      srel: 0,
+      friction: 0,
+      historyBlock: [],
+      historyBoard: [],
+      lastSample: -1,
+    };
+  }
+
+  function createInductionState() {
+    return {
+      t: 0,
+      x: 0,
+      v: 0,
+      a: 0,
+      current: 0,
+      ampere: 0,
+      powerF: 0,
+      powerR: 0,
+      history: [],
+      lastSample: -1,
+    };
+  }
+
+  function createFieldState() {
+    return {
+      t: 0,
+      position: { x: ENTRY.x, y: ENTRY.y },
+      velocity: { x: FIELD_SPEED, y: 0 },
+      speed: FIELD_SPEED,
+      omega: chargeSign() * OMEGA_BASE * fieldStrength(),
+      angle: 0,
+      radius: 0,
+      history: [],
+      lastSample: -1,
+    };
+  }
+  const graphX = (t) => GRAPH.x + (t / GRAPH.tMax) * GRAPH.w;
+  const graphY = (v) => GRAPH.y + GRAPH.h - (v / graphValueMax()) * GRAPH.h;
+  const labelWidth = (text) => Math.max(38, text.length * 6 + 14);
+
+  function resetStates() {
+    accelState = {
+      t: 0, x: 0, v: ACCEL.v0, a: ACCEL.a, finished: false, history: [], lastSample: -1,
+    };
+    orbitState = {
+      t: 0, theta: 0, thetaRaw: 0,
+      position: { x: CIRCLE.x + CIRCLE.radius, y: CIRCLE.y },
+      velocity: { x: 0, y: -ORBIT_SPEED_PX },
+      speed: ORBIT_SPEED_PX, history: [], lastSample: -1,
+      omega: ORBIT_SPEED_PX / CIRCLE.radius,
+    };
+    fieldState = createFieldState();
+    frictionState = createFrictionState();
+    inductionState = createInductionState();
+    warmAccel = null;
+    warmOrbit = null;
+    warmField = null;
+    warmInduction = null;
+    solution = null;
+    dynamicWarm = null;
+    dynamicEnergy = 0;
+    running = true;
+    updateInterface();
+    updateEnergy({});
+    updateReadouts(true);
+  }
+
+  function record(state, value) {
+    if (state.t - state.lastSample < 0.04) return;
+    state.lastSample = state.t;
+    state.history.push({ t: state.t, v: value });
+    if (state.history.length > 900) state.history.shift();
+  }
+
+  function stepAccel(dt) {
+    if (accelState.finished) return;
+    const start = performance.now();
+    const solved = accelSolver.solve(
+      { x: accelState.x, v: accelState.v },
+      { acceleration: ACCEL.a, maxDistance: 200 },
+      warmAccel,
+    );
+    solveMs = solveMs * 0.9 + (performance.now() - start) * 0.1;
+    solution = solved;
+    warmAccel = solved.x;
+
+    const impliedAccel = (solved.x[0] - accelState.v) / 0.05;
+    const nextV = Math.max(0, accelState.v + impliedAccel * dt);
+    accelState.x += 0.5 * (accelState.v + nextV) * dt;
+    accelState.v = nextV;
+    accelState.t += dt;
+    accelState.a = accelState.a * 0.9 + impliedAccel * 0.1;
+
+    record(accelState, accelState.v);
+    if (accelState.x >= TRACK.distance) {
+      accelState.x = TRACK.distance;
+      accelState.finished = true;
+      running = false;
+      updateInterface();
+      updateReadouts(true);
+    }
+  }
+
+  function stepOrbit(dt) {
+    const start = performance.now();
+    const solved = orbitSolver.solve(
+      { position: orbitState.position, velocity: orbitState.velocity },
+      { center: { x: CIRCLE.x, y: CIRCLE.y }, radius: CIRCLE.radius, targetSpeed: ORBIT_SPEED_PX },
+      warmOrbit,
+    );
+    solveMs = solveMs * 0.9 + (performance.now() - start) * 0.1;
+    solution = solved;
+    warmOrbit = solved.x;
+
+    const ax = (solved.x[0] - orbitState.velocity.x) / 0.05;
+    const ay = (solved.x[1] - orbitState.velocity.y) / 0.05;
+    const nextX = orbitState.velocity.x + ax * dt;
+    const nextY = orbitState.velocity.y + ay * dt;
+    orbitState.position.x += 0.5 * (orbitState.velocity.x + nextX) * dt;
+    orbitState.position.y += 0.5 * (orbitState.velocity.y + nextY) * dt;
+    orbitState.velocity = { x: nextX, y: nextY };
+    orbitState.speed = Math.hypot(nextX, nextY);
+    orbitState.t += dt;
+
+    const raw = Math.atan2(-(orbitState.position.y - CIRCLE.y), orbitState.position.x - CIRCLE.x);
+    let delta = raw - orbitState.thetaRaw;
+    if (delta > Math.PI) delta -= Math.PI * 2;
+    if (delta < -Math.PI) delta += Math.PI * 2;
+    orbitState.theta += delta;
+    orbitState.thetaRaw = raw;
+    orbitState.omega = orbitState.speed / CIRCLE.radius;
+
+    record(orbitState, orbitState.speed / PX_PER_M);
+  }
+
+  // The previous horizon slides forward by one step before it is reused as a
+  // warm start, so the seed stays consistent with the new velocity.
+  function shiftFieldWarm(warm, omega, dt) {
+    if (!warm || warm.length !== lorentzSolver.horizon * 2) return null;
+    const theta = omega * dt;
+    const cos = Math.cos(theta);
+    const sin = Math.sin(theta);
+    const seed = new Float64Array(warm.length);
+    const last = warm.length - 2;
+    for (let offset = 0; offset < last; offset += 2) {
+      seed[offset] = warm[offset + 2];
+      seed[offset + 1] = warm[offset + 3];
+    }
+    seed[last] = cos * warm[last] - sin * warm[last + 1];
+    seed[last + 1] = sin * warm[last] + cos * warm[last + 1];
+    return seed;
+  }
+
+  function stepField(dt) {
+    const inside = pointInField(fieldState.position);
+    let nextX = fieldState.velocity.x;
+    let nextY = fieldState.velocity.y;
+    let stepAngle = 0;
+
+    if (inside) {
+      const omega = chargeSign() * OMEGA_BASE * fieldStrength();
+      const start = performance.now();
+      const solved = lorentzSolver.solve(
+        { position: fieldState.position, velocity: fieldState.velocity },
+        { omega },
+        shiftFieldWarm(warmField, omega, lorentzSolver.timeStep),
+      );
+      solveMs = solveMs * 0.9 + (performance.now() - start) * 0.1;
+      solution = solved;
+      warmField = solved.x;
+
+      const solvedX = solved.x[0];
+      const solvedY = solved.x[1];
+      const cross = fieldState.velocity.x * solvedY - fieldState.velocity.y * solvedX;
+      const dot = fieldState.velocity.x * solvedX + fieldState.velocity.y * solvedY;
+      stepAngle = Math.atan2(cross, dot);
+      const impliedOmega = stepAngle / lorentzSolver.timeStep;
+      const turn = impliedOmega * dt;
+      const turnCos = Math.cos(turn);
+      const turnSin = Math.sin(turn);
+      nextX = turnCos * fieldState.velocity.x - turnSin * fieldState.velocity.y;
+      nextY = turnSin * fieldState.velocity.x + turnCos * fieldState.velocity.y;
+      fieldState.omega = impliedOmega;
+      fieldState.angle += turn;
+    } else {
+      solution = null;
+      warmField = null;
+      fieldState.omega = 0;
+    }
+
+    fieldState.position.x += 0.5 * (fieldState.velocity.x + nextX) * dt;
+    fieldState.position.y += 0.5 * (fieldState.velocity.y + nextY) * dt;
+    fieldState.velocity = { x: nextX, y: nextY };
+    fieldState.speed = Math.hypot(nextX, nextY);
+    fieldState.t += dt;
+    if (inside && Math.abs(fieldState.omega) > 1e-3) {
+      fieldState.radius = fieldState.speed / Math.abs(fieldState.omega);
+    }
+
+    if (fieldState.t - fieldState.lastSample >= 0.04) {
+      fieldState.lastSample = fieldState.t;
+      fieldState.history.push({
+        t: fieldState.t,
+        v: fieldState.speed / PX_PER_M,
+        x: fieldState.position.x,
+        y: fieldState.position.y,
+      });
+      if (fieldState.history.length > 900) fieldState.history.shift();
+    }
+
+    const { x, y } = fieldState.position;
+    if (x < -80 || x > WIDTH + 80 || y < -80 || y > HEIGHT + 80) {
+      fieldState = createFieldState();
+      warmField = null;
+      solution = null;
+      dynamicWarm = null;
+    }
+  }
+
+  function stepFriction(dt) {
+    const start = performance.now();
+    const solved = frictionSolver.solve(
+      {
+        velocityBlock: frictionState.velocityBlock,
+        velocityBoard: frictionState.velocityBoard,
+        blockX: frictionState.blockX,
+        boardX: frictionState.boardX,
+      },
+      {
+        mu: Number(ui.mu.value || 0.2),
+        massBlock: FRICTION.massBlock,
+        massBoard: FRICTION.massBoard,
+        gravity: FRICTION.gravity,
+        smoothing: 0.1,
+      },
+      null,
+    );
+    solveMs = solveMs * 0.9 + (performance.now() - start) * 0.1;
+    solution = solved;
+
+    const accelBlock = (solved.x[0] - frictionState.velocityBlock) / 0.05;
+    const accelBoard = (solved.x[1] - frictionState.velocityBoard) / 0.05;
+    const nextBlock = Math.max(0, frictionState.velocityBlock + accelBlock * dt);
+    const nextBoard = Math.max(0, frictionState.velocityBoard + accelBoard * dt);
+
+    frictionState.blockX += 0.5 * (frictionState.velocityBlock + nextBlock) * dt;
+    frictionState.boardX += 0.5 * (frictionState.velocityBoard + nextBoard) * dt;
+    frictionState.srel += 0.5 * (
+      (frictionState.velocityBlock - frictionState.velocityBoard)
+      + (nextBlock - nextBoard)
+    ) * dt;
+    frictionState.velocityBlock = nextBlock;
+    frictionState.velocityBoard = nextBoard;
+    frictionState.friction = FRICTION.massBoard * accelBoard;
+    frictionState.t += dt;
+
+    if (frictionState.t - frictionState.lastSample >= 0.04) {
+      frictionState.lastSample = frictionState.t;
+      frictionState.historyBlock.push({ t: frictionState.t, v: nextBlock });
+      frictionState.historyBoard.push({ t: frictionState.t, v: nextBoard });
+      if (frictionState.historyBlock.length > 900) {
+        frictionState.historyBlock.shift();
+        frictionState.historyBoard.shift();
+      }
+    }
+
+    const boardRight = frictionX(frictionState.boardX + FRICTION.boardWidth / 2);
+    if (frictionState.t > 9 || boardRight > WIDTH - 40
+      || frictionX(frictionState.blockX) > WIDTH - 30) {
+      frictionState = createFrictionState();
+      solution = null;
+      dynamicWarm = null;
+    }
+  }
+
+  function stepInduction(dt) {
+    const force = Number(ui.force.value || 2);
+    const switchClosed = ui.switchInput.checked;
+    const start = performance.now();
+    const solved = inductionSolver.solve(
+      { v: inductionState.v, x: inductionState.x, current: inductionState.current },
+      {
+        force,
+        switchClosed,
+        mass: INDUCTION.mass,
+        capacitance: INDUCTION.capacitance,
+        field: INDUCTION.field,
+        length: INDUCTION.length,
+        resistance: INDUCTION.resistance,
+      },
+      warmInduction,
+    );
+    solveMs = solveMs * 0.9 + (performance.now() - start) * 0.1;
+    solution = solved;
+    warmInduction = solved.x;
+
+    const acceleration = (solved.x[0] - inductionState.v) / 0.05;
+    const nextV = Math.max(0, inductionState.v + acceleration * dt);
+    inductionState.x += 0.5 * (inductionState.v + nextV) * dt;
+    inductionState.v = nextV;
+    inductionState.t += dt;
+    inductionState.a = acceleration;
+
+    const flux = INDUCTION.field * INDUCTION.length;
+    const current = switchClosed
+      ? flux * inductionState.v / INDUCTION.resistance
+      : inductionState.current + dt * (
+        flux * acceleration - inductionState.current / INDUCTION.capacitance
+      ) / INDUCTION.resistance;
+    inductionState.current = current;
+    inductionState.ampere = flux * current;
+    inductionState.powerF = force * inductionState.v;
+    inductionState.powerR = current * current * INDUCTION.resistance;
+
+    record(inductionState, inductionState.v);
+
+    if (inductionState.x >= INDUCTION.maxX) {
+      inductionState = createInductionState();
+      warmInduction = null;
+      solution = null;
+      dynamicWarm = null;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Scene description. Text is the only primitive that is placed by the solver;
+  // geometry (lines, ticks, arcs, panels) is declared and passes straight through.
+  // Both go into the same solveScene call.
+  // ---------------------------------------------------------------------------
+
+  function mkText(id, text, x, y, color, options = {}) {
+    const w = options.w ?? Math.max(16, text.length * 6 + 8);
+    const h = options.h ?? 14;
+    return {
+      id, kind: "text", text, color, w, h,
+      x, y,
+      anchor: { x, y },
+      weight: options.weight ?? 20,
+      collide: options.collide ?? true,
+      boxed: options.boxed ?? false,
+      avoid: options.avoid ?? [],
+      font: options.font ?? FONT_SMALL,
+      align: options.align ?? "center",
+      baseline: options.baseline ?? "middle",
+    };
+  }
+
+  function arrowElement(id, base, tipX, tipY, color, width = 2) {
+    const x = clamp(tipX, 8, WIDTH - 8);
+    const y = clamp(tipY, 8, HEIGHT - 8);
+    return {
+      id, kind: "arrow", base,
+      x, y,
+      anchor: { x, y },
+      weight: 30,
+      collide: false,
+      color, lineWidth: width,
+    };
+  }
+
+  function tagAnchor(x, y) {
+    return { x: clamp(x, 16, WIDTH - 16), y: clamp(y, 16, HEIGHT - 16) };
+  }
+
+  function buildStaticAccel() {
+    const elements = [];
+    elements.push({
+      id: "track", kind: "line",
+      points: [{ x: TRACK.x0, y: TRACK.y }, { x: TRACK.x1, y: TRACK.y }],
+      color: "#3a4854", lineWidth: 2,
+    });
+    elements.push({
+      id: "start-line", kind: "line",
+      points: [{ x: TRACK.x0, y: TRACK.y - 46 }, { x: TRACK.x0, y: TRACK.y + 4 }],
+      color: "rgba(99,230,212,.45)", lineWidth: 1, dash: [4, 6],
+    });
+    elements.push({ id: "finish-flag", kind: "flag", x: TRACK.x1 + 2, y: TRACK.y - 42 });
+
+    for (let meters = 0; meters <= TRACK.distance; meters += 5) {
+      const x = trackX(meters);
+      const major = meters % 10 === 0;
+      elements.push({
+        id: `tick-${meters}`, kind: "tick", x, y: TRACK.y, height: major ? 9 : 5,
+        color: major ? "rgba(150,170,184,.5)" : "rgba(110,130,145,.28)", lineWidth: 1,
+      });
+      if (major) {
+        elements.push(mkText(`tick-label-${meters}`, String(meters), x, TRACK.y + 20, "#7f8d9b", {
+          weight: 40, w: 18, h: 14,
+        }));
+      }
+    }
+    elements.push(mkText("axis-x", "x / m", TRACK.x1 - 40, TRACK.y + 32, "#7f8d9b", {
+      weight: 40, w: 40,
+    }));
+    elements.push(mkText("flag-label", "40 m", TRACK.x1 - 22, TRACK.y - 54, "#7f8d9b", {
+      weight: 40, w: 34,
+    }));
+    return elements;
+  }
+
+  function buildStaticOrbit() {
+    return [
+      {
+        id: "orbit", kind: "circle", center: { x: CIRCLE.x, y: CIRCLE.y }, radius: CIRCLE.radius,
+        color: "rgba(126,166,255,.34)", lineWidth: 1.2, dash: [4, 7],
+      },
+      {
+        id: "center-cross", kind: "cross", x: CIRCLE.x, y: CIRCLE.y, size: 7,
+        color: "rgba(160,178,192,.5)", lineWidth: 1,
+      },
+      { id: "center-dot", kind: "dot", x: CIRCLE.x, y: CIRCLE.y, radius: 2.5, color: "#8fa3b2" },
+      {
+        id: "base-ray", kind: "line",
+        points: [{ x: CIRCLE.x, y: CIRCLE.y }, { x: CIRCLE.x + 72, y: CIRCLE.y }],
+        color: "rgba(243,201,105,.3)", lineWidth: 1,
+      },
+    ];
+  }
+
+  function buildStaticFriction() {
+    return [
+      {
+        id: "ground", kind: "line",
+        points: [{ x: 80, y: FRICTION.groundY }, { x: 900, y: FRICTION.groundY }],
+        color: "#3a4854", lineWidth: 2,
+      },
+      {
+        id: "ground-hatch", kind: "line",
+        points: [
+          { x: 80, y: FRICTION.groundY + 8 },
+          { x: 900, y: FRICTION.groundY + 8 },
+        ],
+        color: "rgba(126,153,169,.18)", lineWidth: 1, dash: [10, 10],
+      },
+      mkText("ground-label", "光滑地面 · μ = 0", 165, FRICTION.groundY + 34, "#7f8d9b", {
+        weight: 40, w: 110, h: 14,
+      }),
+    ];
+  }
+
+  function buildStaticField() {
+    const elements = [];
+    elements.push({
+      id: "field-region", kind: "rect",
+      x: FIELD.x, y: FIELD.y, w: FIELD.w, h: FIELD.h,
+      fill: "rgba(126,166,255,.045)", stroke: "rgba(126,166,255,.32)",
+      lineWidth: 1.2, dash: [6, 6],
+    });
+
+    const spacing = 58;
+    for (let gy = FIELD.y + 46; gy <= FIELD.y + FIELD.h - 24; gy += spacing) {
+      for (let gx = FIELD.x + 30; gx <= FIELD.x + FIELD.w - 24; gx += spacing) {
+        elements.push({
+          id: `bmark-${gx}-${gy}`, kind: "times",
+          x: gx, y: gy, size: 7,
+          color: "rgba(126,166,255,.3)", lineWidth: 1,
+        });
+      }
+    }
+
+    elements.push(mkText("field-title", "B ⊗ 垂直纸面向里", FIELD.x + 16, FIELD.y + 20, "#8fa3b2", {
+      weight: 40, w: 116, h: 14, align: "left",
+    }));
+    elements.push(mkText("field-entry-label", "入射", ENTRY.x + 8, ENTRY.y - 18, "#7f8d9b", {
+      weight: 40, w: 28, h: 14,
+    }));
+    return elements;
+  }
+
+  function buildStaticInduction() {
+    const top = INDUCTION.railTop;
+    const bottom = INDUCTION.railBottom;
+    const elements = [];
+
+    elements.push({
+      id: "induction-field", kind: "rect",
+      x: 250, y: top + 2, w: 648, h: bottom - top - 4,
+      fill: "rgba(126,166,255,.04)", stroke: "rgba(126,166,255,.3)",
+      lineWidth: 1.2, dash: [6, 6],
+    });
+    for (let gy = top + 28; gy <= bottom - 18; gy += 34) {
+      for (let gx = 268; gx <= 888; gx += 52) {
+        elements.push({
+          id: `induction-b-${gx}-${gy}`, kind: "times",
+          x: gx, y: gy, size: 6,
+          color: "rgba(126,166,255,.26)", lineWidth: 1,
+        });
+      }
+    }
+
+    elements.push({
+      id: "rail-top", kind: "line",
+      points: [{ x: INDUCTION.leftX, y: top }, { x: INDUCTION.rightX, y: top }],
+      color: "#4a5a68", lineWidth: 2.5,
+    });
+    elements.push({
+      id: "rail-bottom", kind: "line",
+      points: [{ x: INDUCTION.leftX, y: bottom }, { x: INDUCTION.rightX, y: bottom }],
+      color: "#4a5a68", lineWidth: 2.5,
+    });
+    elements.push({
+      id: "rod-start", kind: "line",
+      points: [{ x: INDUCTION.rodStartX, y: top - 8 }, { x: INDUCTION.rodStartX, y: bottom + 8 }],
+      color: "rgba(99,230,212,.28)", lineWidth: 1, dash: [4, 6],
+    });
+
+    elements.push({
+      id: "bus-top", kind: "line",
+      points: [{ x: INDUCTION.leftX, y: top }, { x: INDUCTION.leftX, y: 325 }],
+      color: "#4a5a68", lineWidth: 2.5,
+    });
+    elements.push({
+      id: "bus-bottom", kind: "line",
+      points: [{ x: INDUCTION.leftX, y: 363 }, { x: INDUCTION.leftX, y: bottom }],
+      color: "#4a5a68", lineWidth: 2.5,
+    });
+    elements.push({ id: "switch-contact-top", kind: "dot", x: INDUCTION.leftX, y: 325, radius: 2.4, color: "#8fa3b2" });
+    elements.push({ id: "switch-contact-bottom", kind: "dot", x: INDUCTION.leftX, y: 363, radius: 2.4, color: "#8fa3b2" });
+    const switchClosed = ui.switchInput.checked;
+    elements.push({
+      id: "switch-blade", kind: "line",
+      points: switchClosed
+        ? [{ x: INDUCTION.leftX, y: 363 }, { x: INDUCTION.leftX, y: 325 }]
+        : [{ x: INDUCTION.leftX, y: 363 }, { x: INDUCTION.leftX + 18, y: 331 }],
+      color: switchClosed ? "#63e6d4" : "#7f8d9b", lineWidth: 2,
+    });
+    elements.push(mkText("switch-label", switchClosed ? "S 闭合" : "S 断开", 80, 344,
+      switchClosed ? "#63e6d4" : "#8fa3b2", { weight: 60, w: 58, h: 14 }));
+
+    elements.push({
+      id: "cap-lead-top", kind: "line",
+      points: [{ x: 160, y: top }, { x: 160, y: 338 }],
+      color: "#4a5a68", lineWidth: 2,
+    });
+    elements.push({
+      id: "cap-lead-bottom", kind: "line",
+      points: [{ x: 160, y: 352 }, { x: 160, y: bottom }],
+      color: "#4a5a68", lineWidth: 2,
+    });
+    elements.push({
+      id: "cap-plate-top", kind: "line",
+      points: [{ x: 143, y: 338 }, { x: 177, y: 338 }],
+      color: "#b8c6d1", lineWidth: 2.5,
+    });
+    elements.push({
+      id: "cap-plate-bottom", kind: "line",
+      points: [{ x: 143, y: 352 }, { x: 177, y: 352 }],
+      color: "#b8c6d1", lineWidth: 2.5,
+    });
+    elements.push(mkText("cap-label", "C", 188, 346, "#b8c6d1", {
+      weight: 60, w: 14, h: 14,
+    }));
+
+    elements.push({
+      id: "resistor", kind: "rect",
+      x: 213, y: top - 7, w: 38, h: 14,
+      fill: "#1b242d", stroke: "#8fa3b2", lineWidth: 1.4,
+    });
+    elements.push(mkText("resistor-label", "R", 232, top - 18, "#b8c6d1", {
+      weight: 60, w: 14, h: 14,
+    }));
+
+    elements.push({
+      id: "rail-dimension", kind: "line",
+      points: [{ x: 920, y: top }, { x: 920, y: bottom }],
+      color: "rgba(126,153,169,.4)", lineWidth: 1,
+    });
+    elements.push({
+      id: "rail-dimension-top", kind: "line",
+      points: [{ x: 914, y: top }, { x: 926, y: top }],
+      color: "rgba(126,153,169,.55)", lineWidth: 1,
+    });
+    elements.push({
+      id: "rail-dimension-bottom", kind: "line",
+      points: [{ x: 914, y: bottom }, { x: 926, y: bottom }],
+      color: "rgba(126,153,169,.55)", lineWidth: 1,
+    });
+    elements.push(mkText("rail-dimension-label", "L", 938, 350, "#7f8d9b", {
+      weight: 60, w: 14, h: 14,
+    }));
+
+    elements.push(mkText("induction-source", "2024 全国甲卷 · 第 12 题", 150, 54, "#7f8d9b", {
+      weight: 80, w: 160, h: 14,
+    }));
+    elements.push(mkText("induction-params", "m = 1 kg   L = 1 m   R = 1 Ω   C = 2 F", 150, 78, "#8fa3b2", {
+      weight: 80, w: 220, h: 14,
+    }));
+    elements.push(mkText("induction-question", "第(1)问：当 P_F = 2P_R 时，v = ?", 150, 102, "#63e6d4", {
+      weight: 80, w: 220, h: 14,
+    }));
+    elements.push(mkText("induction-field-title", "B ⊗ 垂直纸面向里", 776, 276, "#7ea6ff", {
+      weight: 60, w: 118, h: 14,
+    }));
+    return elements;
+  }
+
+  function buildStaticGraph() {
+    const box = GRAPH;
+    const vMax = graphValueMax();
+    const elements = [
+      {
+        id: "graph-panel", kind: "panel",
+        x: box.x - 26, y: box.y - 26, w: box.w + 44, h: box.h + 56,
+        fill: "rgba(11,17,23,.86)", stroke: "rgba(80,103,118,.4)",
+      },
+      {
+        id: "graph-axes", kind: "polyline",
+        points: [
+          { x: box.x, y: box.y },
+          { x: box.x, y: box.y + box.h },
+          { x: box.x + box.w, y: box.y + box.h },
+        ],
+        color: "rgba(126,153,169,.45)", lineWidth: 1,
+      },
+    ];
+
+    let reference = null;
+    if (scene === "accel") {
+      reference = [
+        { x: graphX(0), y: graphY(ACCEL.v0) },
+        { x: graphX(box.tMax), y: graphY(ACCEL.v0 + ACCEL.a * box.tMax) },
+      ];
+    } else if (scene === "orbit") {
+      reference = [
+        { x: graphX(0), y: graphY(CIRCLE.speed) },
+        { x: graphX(box.tMax), y: graphY(CIRCLE.speed) },
+      ];
+    } else if (scene === "field") {
+      const speed = FIELD_SPEED / PX_PER_M;
+      reference = [
+        { x: graphX(0), y: graphY(speed) },
+        { x: graphX(box.tMax), y: graphY(speed) },
+      ];
+    } else if (scene === "induction") {
+      if (ui.switchInput.checked) {
+        const terminal = Number(ui.force.value || 2) / (
+          INDUCTION.field * INDUCTION.field * INDUCTION.length * INDUCTION.length / INDUCTION.resistance
+        );
+        elements.push({
+          id: "graph-terminal", kind: "line",
+          points: [
+            { x: graphX(0), y: graphY(terminal) },
+            { x: graphX(box.tMax), y: graphY(terminal) },
+          ],
+          color: "rgba(243,201,105,.6)", lineWidth: 1, dash: [4, 5],
+        });
+        elements.push({
+          id: "graph-half", kind: "line",
+          points: [
+            { x: graphX(0), y: graphY(terminal / 2) },
+            { x: graphX(box.tMax), y: graphY(terminal / 2) },
+          ],
+          color: "rgba(255,120,109,.45)", lineWidth: 1, dash: [2, 4],
+        });
+        elements.push(mkText("graph-terminal-label", "v₀", box.x + box.w - 2, graphY(terminal) - 9, "#f3c969", {
+          weight: 20, w: 18, align: "right", baseline: "alphabetic",
+        }));
+        elements.push(mkText("graph-half-label", "½v₀", box.x + box.w - 2, graphY(terminal / 2) - 9, "#ff786d", {
+          weight: 20, w: 26, align: "right", baseline: "alphabetic",
+        }));
+      } else {
+        elements.push(mkText("graph-open-label", "S 断开 · 无终端速度", box.x + box.w / 2, box.y - 16, "#8fa3b2", {
+          weight: 20, w: 120, baseline: "alphabetic",
+        }));
+      }
+    }
+    if (reference) {
+      elements.push({
+        id: "graph-reference", kind: "line", points: reference,
+        color: "rgba(243,201,105,.6)", lineWidth: 1, dash: [4, 5],
+      });
+    }
+
+    elements.push(mkText("graph-title", "v–t", box.x - 16, box.y - 14, "#7f8d9b", {
+      weight: 20, w: 24, align: "left", baseline: "alphabetic",
+    }));
+    elements.push(mkText("graph-zero", "0", box.x - 10, box.y + box.h + 4, "#7f8d9b", {
+      weight: 20, w: 12, baseline: "alphabetic",
+    }));
+    elements.push(mkText("graph-tmax", `${box.tMax}s`, box.x + box.w - 12, box.y + box.h + 14, "#7f8d9b", {
+      weight: 20, w: 24, baseline: "alphabetic",
+    }));
+    elements.push(mkText("graph-vmax", String(vMax), box.x - 20, box.y + 4, "#7f8d9b", {
+      weight: 20, w: 20, baseline: "alphabetic",
+    }));
+    return elements;
+  }
+
+  function graphAvoidBoxes() {
+    if (!ui.graph.checked) return [];
+    const w = GRAPH.w + 44;
+    const h = GRAPH.h + 56;
+    const x = GRAPH.x - 26;
+    const y = GRAPH.y - 26;
+    return [{ x: x + w / 2, y: y + h / 2, hw: w / 2, hh: h / 2 }];
+  }
+
+  function buildDynamicAccel(avoidBase) {
+    const elements = [];
+    const carX = trackX(accelState.x);
+    const carY = TRACK.y - 14;
+    const carBox = { x: carX, y: carY, hw: 16, hh: 11 };
+    const avoid = [carBox, ...avoidBase];
+
+    if (solution && solution.trajectory) {
+      elements.push({
+        id: "future-track", kind: "polyline",
+        points: solution.trajectory.map((point) => ({
+          x: trackX(clamp(point.x, 0, TRACK.distance + 3)), y: carY,
+        })),
+        color: "rgba(99,230,212,.35)", lineWidth: 1.4, dash: [5, 6],
+      });
+    }
+
+    elements.push({
+      id: "travel", kind: "line",
+      points: [{ x: TRACK.x0, y: TRACK.y - 3 }, { x: carX, y: TRACK.y - 3 }],
+      color: "rgba(99,230,212,.16)", lineWidth: 2,
+    });
+    elements.push({ id: "car", kind: "node", variant: "car", x: carX, y: carY });
+
+    if (ui.vectors.checked) {
+      const vLength = clamp(accelState.v * 8, 8, 150);
+      const aLength = clamp(accelState.a * 22, 6, 60);
+      const vBase = { x: carX, y: carY - 34 };
+      const aBase = { x: carX, y: carY + 40 };
+      const vArrow = arrowElement("vec-v", vBase, vBase.x + vLength, vBase.y, "#63e6d4");
+      const aArrow = arrowElement("vec-a", aBase, aBase.x + aLength, aBase.y, "#ff786d");
+      elements.push(vArrow, aArrow);
+      const vTag = tagAnchor(vArrow.x + 11, vBase.y);
+      const aTag = tagAnchor(aArrow.x + 11, aBase.y);
+      elements.push(mkText("tag-v", "v", vTag.x, vTag.y, "#63e6d4", {
+        weight: 10, w: 12, h: 12, font: FONT_TAG, collide: false,
+      }));
+      elements.push(mkText("tag-a", "a", aTag.x, aTag.y, "#ff786d", {
+        weight: 10, w: 12, h: 12, font: FONT_TAG, collide: false,
+      }));
+    }
+
+    if (ui.labels.checked) {
+      const vText = `v = ${accelState.v.toFixed(2)} m/s`;
+      const aText = `a = ${accelState.a.toFixed(2)} m/s²`;
+      elements.push(mkText("label-v", vText, carX, carY - 62, "#63e6d4", {
+        weight: 0.12, w: labelWidth(vText), h: 18, boxed: true, avoid,
+      }));
+      elements.push(mkText("label-a", aText, carX, carY + 60, "#ff786d", {
+        weight: 0.12, w: labelWidth(aText), h: 18, boxed: true, avoid,
+      }));
+    }
+    return elements;
+  }
+
+  function buildDynamicOrbit(avoidBase) {
+    const elements = [];
+    const bx = orbitState.position.x;
+    const by = orbitState.position.y;
+    const ux = (bx - CIRCLE.x) / CIRCLE.radius;
+    const uy = (by - CIRCLE.y) / CIRCLE.radius;
+    const ballBox = { x: bx, y: by, hw: 11, hh: 11 };
+    const centerBox = { x: CIRCLE.x, y: CIRCLE.y, hw: 9, hh: 9 };
+    const avoid = [ballBox, centerBox, ...avoidBase];
+
+    if (solution && solution.trajectory) {
+      elements.push({
+        id: "future-orbit", kind: "polyline",
+        points: solution.trajectory.map((point) => ({ x: point.x, y: point.y })),
+        color: "rgba(99,230,212,.35)", lineWidth: 1.4, dash: [5, 6],
+      });
+    }
+
+    elements.push({
+      id: "radius-line", kind: "line",
+      points: [{ x: CIRCLE.x, y: CIRCLE.y }, { x: bx, y: by }],
+      color: "rgba(184,198,209,.38)", lineWidth: 1,
+    });
+
+    const shownTheta = ((orbitState.theta % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+    elements.push({
+      id: "theta-arc", kind: "arc",
+      x: CIRCLE.x, y: CIRCLE.y, radius: 56,
+      start: 0, end: -shownTheta,
+      color: "rgba(243,201,105,.75)", lineWidth: 1.4,
+    });
+
+    elements.push({ id: "ball", kind: "node", variant: "ball", x: bx, y: by });
+
+    if (ui.vectors.checked) {
+      const speed = orbitState.speed || 1;
+      const tx = orbitState.velocity.x / speed;
+      const ty = orbitState.velocity.y / speed;
+      const centripetal = orbitState.speed * orbitState.speed / CIRCLE.radius;
+      const length = clamp(centripetal * 0.32, 16, 60);
+      const tangent = arrowElement("vec-tangent", { x: bx, y: by }, bx + tx * 58, by + ty * 58, "#63e6d4");
+      const radial = arrowElement("vec-centripetal", { x: bx, y: by }, bx - ux * length, by - uy * length, "#ff786d");
+      elements.push(tangent, radial);
+      const tangentTag = tagAnchor(bx + tx * 70, by + ty * 70);
+      const radialTag = tagAnchor(bx - ux * (length + 20), by - uy * (length + 20));
+      elements.push(mkText("tag-tangent", "v", tangentTag.x, tangentTag.y, "#63e6d4", {
+        weight: 10, w: 12, h: 12, font: FONT_TAG, collide: false,
+      }));
+      elements.push(mkText("tag-centripetal", "a_c", radialTag.x, radialTag.y, "#ff786d", {
+        weight: 10, w: 22, h: 12, font: FONT_TAG, collide: false,
+      }));
+    }
+
+    if (ui.labels.checked) {
+      const midX = (CIRCLE.x + bx) / 2;
+      const midY = (CIRCLE.y + by) / 2;
+      const arcMid = shownTheta / 2;
+      const speedText = `v = ${(orbitState.speed / PX_PER_M).toFixed(2)} m/s`;
+      const acText = `a_c = ${(orbitState.speed * orbitState.speed / (CIRCLE.radius * PX_PER_M)).toFixed(2)} m/s²`;
+      const rText = `R = ${CIRCLE.meters.toFixed(1)} m`;
+      const thetaText = `θ = ${(shownTheta * 180 / Math.PI).toFixed(1)}°`;
+      elements.push(mkText("label-v", speedText, bx + ux * 52 - uy * 22, by + uy * 52 + ux * 22, "#63e6d4", {
+        weight: 0.12, w: labelWidth(speedText), h: 18, boxed: true, avoid,
+      }));
+      elements.push(mkText("label-ac", acText, CIRCLE.x - ux * 84, CIRCLE.y - uy * 84, "#ff786d", {
+        weight: 0.12, w: labelWidth(acText), h: 18, boxed: true, avoid,
+      }));
+      elements.push(mkText("label-r", rText, midX + ux * 30, midY + uy * 30, "#b8c6d1", {
+        weight: 0.12, w: labelWidth(rText), h: 18, boxed: true, avoid,
+      }));
+      elements.push(mkText("label-theta", thetaText, CIRCLE.x + Math.cos(arcMid) * 100, CIRCLE.y - Math.sin(arcMid) * 100, "#f3c969", {
+        weight: 0.12, w: labelWidth(thetaText), h: 18, boxed: true, avoid,
+      }));
+    }
+    return elements;
+  }
+
+  function buildDynamicField(avoidBase) {
+    const elements = [];
+    const { x: px, y: py } = fieldState.position;
+    const velocity = fieldState.velocity;
+    const speed = fieldState.speed || 1;
+    const ux = velocity.x / speed;
+    const uy = velocity.y / speed;
+    const inside = pointInField(fieldState.position);
+    const particleBox = { x: px, y: py, hw: 11, hh: 11 };
+    const avoid = [particleBox, ...avoidBase];
+
+    if (fieldState.history.length > 1) {
+      elements.push({
+        id: "field-trail", kind: "polyline",
+        points: fieldState.history.map((sample) => ({ x: sample.x, y: sample.y })),
+        color: "rgba(99,230,212,.55)", lineWidth: 1.6,
+      });
+    }
+
+    const preview = [];
+    if (inside && solution && solution.trajectory) {
+      for (const point of solution.trajectory) {
+        if (!pointInField(point)) break;
+        preview.push(point);
+      }
+    } else {
+      for (let k = 1; k <= 12; k += 1) {
+        preview.push({ x: px + velocity.x * 0.05 * k, y: py + velocity.y * 0.05 * k });
+      }
+    }
+    if (preview.length > 1) {
+      elements.push({
+        id: "field-preview", kind: "polyline", points: preview,
+        color: "rgba(99,230,212,.34)", lineWidth: 1.4, dash: [5, 6],
+      });
+    }
+
+    elements.push({
+      id: "field-particle", kind: "node", variant: "charge",
+      sign: chargeSign(), x: px, y: py,
+    });
+
+    if (ui.vectors.checked) {
+      const vArrow = arrowElement("field-v", { x: px, y: py }, px + ux * 58, py + uy * 58, "#63e6d4");
+      elements.push(vArrow);
+      const vTag = tagAnchor(vArrow.x + ux * 12, vArrow.y + uy * 12);
+      elements.push(mkText("field-tag-v", "v", vTag.x, vTag.y, "#63e6d4", {
+        weight: 10, w: 12, h: 12, font: FONT_TAG, collide: false,
+      }));
+
+      if (inside) {
+        const sign = chargeSign();
+        const fx = sign * -uy;
+        const fy = sign * ux;
+        const length = 46;
+        const fArrow = arrowElement("field-f", { x: px, y: py }, px + fx * length, py + fy * length, "#ff786d");
+        elements.push(fArrow);
+        const fTag = tagAnchor(fArrow.x + fx * 12, fArrow.y + fy * 12);
+        elements.push(mkText("field-tag-f", "F", fTag.x, fTag.y, "#ff786d", {
+          weight: 10, w: 12, h: 12, font: FONT_TAG, collide: false,
+        }));
+      }
+    }
+
+    if (ui.labels.checked) {
+      const vText = `v = ${(fieldState.speed / PX_PER_M).toFixed(2)} m/s`;
+      elements.push(mkText("field-label-v", vText, px + ux * 78 - uy * 26, py + uy * 78 + ux * 26, "#63e6d4", {
+        weight: 0.12, w: labelWidth(vText), h: 18, boxed: true, avoid,
+      }));
+      if (inside && fieldState.radius > 0) {
+        const sign = chargeSign();
+        const rText = `r = ${(fieldState.radius / PX_PER_M).toFixed(2)} m`;
+        elements.push(mkText("field-label-r", rText, px + sign * -uy * 56, py + sign * ux * 56, "#b8c6d1", {
+          weight: 0.12, w: labelWidth(rText), h: 18, boxed: true, avoid,
+        }));
+      }
+    }
+    return elements;
+  }
+
+  function buildDynamicFriction(avoidBase) {
+    const elements = [];
+    const boardW = FRICTION.boardWidth * PX_PER_M;
+    const boardH = FRICTION.boardHeight * PX_PER_M;
+    const blockW = FRICTION.blockWidth * PX_PER_M;
+    const blockH = FRICTION.blockHeight * PX_PER_M;
+    const boardCenter = frictionX(frictionState.boardX);
+    const boardTop = FRICTION.groundY - boardH;
+    const blockCenter = frictionX(frictionState.blockX);
+    const blockTop = boardTop - blockH;
+    const blockBox = { x: blockCenter, y: blockTop + blockH / 2, hw: blockW / 2, hh: blockH / 2 };
+    const boardBox = { x: boardCenter, y: boardTop + boardH / 2, hw: boardW / 2, hh: boardH / 2 };
+    const avoid = [blockBox, boardBox, ...avoidBase];
+
+    elements.push({
+      id: "board", kind: "rect",
+      x: boardCenter - boardW / 2, y: boardTop, w: boardW, h: boardH,
+      fill: "#33414d", stroke: "#5b6b7a", lineWidth: 1.5,
+    });
+    elements.push({
+      id: "block", kind: "rect",
+      x: blockCenter - blockW / 2, y: blockTop, w: blockW, h: blockH,
+      fill: "rgba(99,230,212,.9)", stroke: "#8ff6e8", lineWidth: 1.2,
+    });
+
+    const relative = frictionState.velocityBlock - frictionState.velocityBoard;
+    const direction = Math.sign(relative) || 1;
+    if (Math.abs(relative) > 0.05) {
+      const blockTip = { x: blockCenter - direction * 38, y: boardTop - 6 };
+      const boardTip = { x: blockCenter + direction * 38, y: boardTop + 6 };
+      elements.push({
+        id: "block-friction", kind: "arrow",
+        base: { x: blockCenter, y: blockTop + blockH - 6 },
+        x: blockTip.x, y: blockTip.y, anchor: { ...blockTip },
+        weight: 30, collide: false, color: "#ff786d", lineWidth: 2,
+      });
+      elements.push({
+        id: "board-friction", kind: "arrow",
+        base: { x: blockCenter, y: boardTop + 6 },
+        x: boardTip.x, y: boardTip.y, anchor: { ...boardTip },
+        weight: 30, collide: false, color: "#ff786d", lineWidth: 2,
+      });
+    }
+
+    if (ui.vectors.checked) {
+      const blockLength = clamp(frictionState.velocityBlock * 34, 0, 140);
+      const boardLength = clamp(frictionState.velocityBoard * 34, 0, 140);
+      if (blockLength > 4) {
+        elements.push(arrowElement(
+          "block-v", { x: blockCenter, y: blockTop - 18 },
+          blockCenter + blockLength, blockTop - 18, "#63e6d4",
+        ));
+      }
+      if (boardLength > 4) {
+        elements.push(arrowElement(
+          "board-v", { x: boardCenter, y: FRICTION.groundY + 16 },
+          boardCenter + boardLength, FRICTION.groundY + 16, "#f3c969",
+        ));
+      }
+    }
+
+    if (ui.labels.checked) {
+      const v1Text = `v₁ = ${frictionState.velocityBlock.toFixed(2)} m/s`;
+      const v2Text = `v₂ = ${frictionState.velocityBoard.toFixed(2)} m/s`;
+      const muText = `μ = ${Number(ui.mu.value || 0.2).toFixed(2)}`;
+      const relText = `相对位移 ${frictionState.srel.toFixed(2)} m`;
+      elements.push(mkText("label-v1", v1Text, blockCenter, blockTop - 40, "#63e6d4", {
+        weight: 0.4, w: labelWidth(v1Text), h: 18, boxed: true, avoid,
+      }));
+      elements.push(mkText("label-v2", v2Text, boardCenter, FRICTION.groundY + 40, "#f3c969", {
+        weight: 0.4, w: labelWidth(v2Text), h: 18, boxed: true, avoid,
+      }));
+      elements.push(mkText("label-mu", muText, 140, 150, "#8fa3b2", {
+        weight: 6, w: 74, h: 18, boxed: true,
+      }));
+      elements.push(mkText("label-rel", relText, 140, 182, "#b8c6d1", {
+        weight: 6, w: labelWidth(relText), h: 18, boxed: true,
+      }));
+    }
+    return elements;
+  }
+
+  function buildDynamicInduction(avoidBase) {
+    const elements = [];
+    const top = INDUCTION.railTop;
+    const bottom = INDUCTION.railBottom;
+    const rodX = inductionRodX(inductionState.x);
+    const rodBox = { x: rodX, y: (top + bottom) / 2, hw: 10, hh: (bottom - top) / 2 + 4 };
+    const avoid = [rodBox, ...avoidBase];
+
+    const v = inductionState.v;
+    const force = Number(ui.force.value || 2);
+    const switchClosed = ui.switchInput.checked;
+    const terminal = switchClosed
+      ? force / (INDUCTION.field * INDUCTION.field * INDUCTION.length * INDUCTION.length / INDUCTION.resistance)
+      : null;
+    const ampere = inductionState.ampere;
+    const current = inductionState.current;
+    const ratio = inductionState.powerR > 1e-6 ? inductionState.powerF / inductionState.powerR : 0;
+
+    elements.push({
+      id: "induction-rod", kind: "line",
+      points: [{ x: rodX, y: top }, { x: rodX, y: bottom }],
+      color: "#e8eef3", lineWidth: 7,
+    });
+    elements.push({
+      id: "induction-rod-cap", kind: "line",
+      points: [{ x: rodX, y: top - 12 }, { x: rodX, y: top }],
+      color: "rgba(232,238,243,.35)", lineWidth: 2,
+    });
+
+    if (ui.vectors.checked) {
+      const vLength = clamp(v * 30, 6, 150);
+      const fLength = clamp(force * 18, 12, 90);
+      const faLength = clamp(ampere * 20, 0, 130);
+
+      const vArrow = arrowElement("induction-v", { x: rodX, y: 350 }, rodX + vLength, 350, "#f3c969");
+      elements.push(vArrow);
+      const vTag = tagAnchor(vArrow.x + 12, 350);
+      elements.push(mkText("induction-tag-v", "v", vTag.x, vTag.y, "#f3c969", {
+        weight: 10, w: 12, h: 12, font: FONT_TAG, collide: false,
+      }));
+
+      const fArrow = arrowElement("induction-f", { x: rodX, y: 268 }, rodX + fLength, 268, "#63e6d4");
+      elements.push(fArrow);
+      const fTag = tagAnchor(fArrow.x + 12, 268);
+      elements.push(mkText("induction-tag-f", "F", fTag.x, fTag.y, "#63e6d4", {
+        weight: 10, w: 12, h: 12, font: FONT_TAG, collide: false,
+      }));
+
+      if (faLength > 6) {
+        const faArrow = arrowElement("induction-fa", { x: rodX, y: 432 }, rodX - faLength, 432, "#ff786d");
+        elements.push(faArrow);
+        const faTag = tagAnchor(faArrow.x - 14, 432);
+        elements.push(mkText("induction-tag-fa", "F_A", faTag.x, faTag.y, "#ff786d", {
+          weight: 10, w: 22, h: 12, font: FONT_TAG, collide: false,
+        }));
+      }
+
+      if (current > 0.03) {
+        elements.push({
+          id: "induction-current", kind: "arrow",
+          base: { x: rodX, y: 338 }, x: rodX, y: 362,
+          anchor: { x: rodX, y: 362 },
+          weight: 20, collide: false, color: "#b39ddb", lineWidth: 1.6,
+        });
+        elements.push(mkText("induction-tag-i", "I", rodX + 14, 350, "#b39ddb", {
+          weight: 10, w: 12, h: 12, font: FONT_TAG, collide: false,
+        }));
+      }
+    }
+
+    if (ui.labels.checked) {
+      const vText = `v = ${v.toFixed(2)} m/s`;
+      elements.push(mkText("induction-label-v", vText, rodX + 24, 240, "#f3c969", {
+        weight: 0.12, w: labelWidth(vText), h: 18, boxed: true, avoid,
+      }));
+      const faText = `F_A = ${ampere.toFixed(2)} N`;
+      elements.push(mkText("induction-label-fa", faText, rodX - 24, 458, "#ff786d", {
+        weight: 0.12, w: labelWidth(faText), h: 18, boxed: true, avoid,
+      }));
+      const ratioText = `P_F / P_R = ${ratio.toFixed(2)}`;
+      elements.push(mkText("induction-label-ratio", ratioText, 150, 124,
+        Math.abs(ratio - 2) < 0.3 ? "#f3c969" : "#8fa3b2", {
+          weight: 4, w: labelWidth(ratioText), h: 16, boxed: true,
+        }));
+      if (switchClosed && terminal > 0 && Math.abs(ratio - 2) < 0.3) {
+        elements.push(mkText("induction-label-question", "P_F = 2P_R  →  v = v₀/2", rodX, 214, "#f3c969", {
+          weight: 0.12, w: 150, h: 18, boxed: true, avoid,
+        }));
+      }
+    }
+    return elements;
+  }
+
+  function buildGraphDynamic() {
+    if (!ui.graph.checked) return [];
+    if (scene === "friction") {
+      const series = [
+        { id: "graph-block", history: frictionState.historyBlock, color: "#63e6d4" },
+        { id: "graph-board", history: frictionState.historyBoard, color: "#f3c969" },
+      ];
+      const elements = [];
+      series.forEach(({ id, history, color }) => {
+        const points = [];
+        for (const sample of history) {
+          if (sample.t > GRAPH.tMax) break;
+          points.push({ x: graphX(sample.t), y: graphY(sample.v) });
+        }
+        if (points.length < 2) return;
+        const last = points[points.length - 1];
+        elements.push({ id, kind: "polyline", points, color, lineWidth: 1.6 });
+        elements.push({ id: `${id}-dot`, kind: "dot", x: last.x, y: last.y, radius: 2.6, color });
+      });
+      return elements;
+    }
+    if (scene === "induction") {
+      const points = [];
+      for (const sample of inductionState.history) {
+        if (sample.t > GRAPH.tMax) break;
+        points.push({ x: graphX(sample.t), y: graphY(sample.v) });
+      }
+      if (points.length < 2) return [];
+      const last = points[points.length - 1];
+      return [
+        { id: "graph-data", kind: "polyline", points, color: "#63e6d4", lineWidth: 1.6 },
+        { id: "graph-dot", kind: "dot", x: last.x, y: last.y, radius: 2.6, color: "#63e6d4" },
+      ];
+    }
+    const state = scene === "accel" ? accelState : scene === "orbit" ? orbitState : fieldState;
+    const points = [];
+    for (const sample of state.history) {
+      if (sample.t > GRAPH.tMax) break;
+      points.push({ x: graphX(sample.t), y: graphY(sample.v) });
+    }
+    if (points.length < 2) return [];
+    const last = points[points.length - 1];
+    return [
+      { id: "graph-data", kind: "polyline", points, color: "#63e6d4", lineWidth: 1.6 },
+      { id: "graph-dot", kind: "dot", x: last.x, y: last.y, radius: 2.6, color: "#63e6d4" },
+    ];
+  }
+
+  const DYNAMIC_BUILDERS = {
+    accel: buildDynamicAccel,
+    orbit: buildDynamicOrbit,
+    field: buildDynamicField,
+    friction: buildDynamicFriction,
+    induction: buildDynamicInduction,
+  };
+  const STATIC_BUILDERS = {
+    accel: buildStaticAccel,
+    orbit: buildStaticOrbit,
+    field: buildStaticField,
+    friction: buildStaticFriction,
+    induction: buildStaticInduction,
+  };
+
+  function buildDynamicScene() {
+    const avoid = graphAvoidBoxes();
+    const elements = DYNAMIC_BUILDERS[scene](avoid);
+    for (const element of buildGraphDynamic()) elements.push(element);
+    return elements;
+  }
+
+  function getStaticScene() {
+    const variant = scene === "induction" ? `${ui.force.value}|${ui.switchInput.checked ? 1 : 0}` : "";
+    const key = `${scene}|${ui.graph.checked ? 1 : 0}|${variant}`;
+    if (staticCache.key === key && staticCache.result) return staticCache.result;
+    const elements = STATIC_BUILDERS[scene]();
+    if (ui.graph.checked) elements.push(...buildStaticGraph());
+    const result = solveScene(elements, { width: WIDTH, height: HEIGHT, margin: 6 }, null);
+    staticCache = { key, result };
+    return result;
+  }
+
+  function solveDynamic() {
+    const result = solveScene(buildDynamicScene(), { width: WIDTH, height: HEIGHT, margin: 8 }, dynamicWarm);
+    const valid = result.positions.every(
+      (position) => !position.anchor || (Number.isFinite(position.x) && Number.isFinite(position.y)),
+    );
+    if (valid) {
+      dynamicWarm = result.variables;
+      dynamicEnergy = Number.isFinite(result.energy) ? result.energy : 0;
+    }
+    return result;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Rendering reads coordinates only from solved scene elements.
+  // ---------------------------------------------------------------------------
+
+  function updateEnergy(parts) {
+    const config = CONFIG[scene];
+    config.energies.forEach(([key]) => {
+      const value = Number(parts[key]) || 0;
+      const output = document.getElementById(`energy-${key}`);
+      const bar = document.getElementById(`bar-${key}`);
+      if (output) output.value = value < 100 ? value.toFixed(2) : value.toFixed(0);
+      if (bar) {
+        const percent = Math.min(100, Math.log1p(value) / Math.log1p(config.energyScale) * 100);
+        bar.style.width = `${percent}%`;
+      }
+    });
+  }
+
+  function buildPanels() {
+    const config = CONFIG[scene];
+    ui.title.textContent = config.title;
+    ui.copy.textContent = config.copy;
+    ui.caption.textContent = config.caption;
+    ui.formula.innerHTML = config.formula;
+    ui.keys.innerHTML = config.keys
+      .map(([kind, text]) => `<span><i class="key-${kind === "plan" ? "behavior" : kind}"></i>${text}</span>`)
+      .join("");
+    ui.energyList.innerHTML = config.energies
+      .map(([key, text]) => `
+        <div class="energy-row" data-energy="${key}">
+          <div><span>${text}</span><output id="energy-${key}">0.00</output></div>
+          <div class="energy-track"><i id="bar-${key}"></i></div>
+        </div>`)
+      .join("");
+    ui.readouts.innerHTML = config.readouts
+      .map(([name, key, unit]) => `
+        <div class="readout">
+          <span>${name}</span>
+          <strong id="ro-${key}">0.00<em>${unit}</em></strong>
+        </div>`)
+      .join("");
+  }
+
+  function updateReadouts(force) {
+    if (!force && frames % 6 !== 0) return;
+    const set = (key, value) => {
+      const node = document.getElementById(`ro-${key}`);
+      if (node) node.innerHTML = `${value}<em>${CONFIG[scene].readouts.find((r) => r[1] === key)[2]}</em>`;
+    };
+    if (scene === "accel") {
+      set("t", accelState.t.toFixed(2));
+      set("x", accelState.x.toFixed(2));
+      set("v", accelState.v.toFixed(2));
+      set("a", accelState.a.toFixed(2));
+    } else if (scene === "orbit") {
+      set("t", orbitState.t.toFixed(2));
+      set("θ", ((((orbitState.theta * 180 / Math.PI) % 360) + 360) % 360).toFixed(1));
+      set("v", (orbitState.speed / PX_PER_M).toFixed(2));
+      set("ω", orbitState.omega.toFixed(2));
+      set("ac", (orbitState.speed * orbitState.speed / (CIRCLE.radius * PX_PER_M)).toFixed(2));
+      set("n", (Math.floor(orbitState.theta / (Math.PI * 2)) + 1).toString());
+    } else if (scene === "field") {
+      const omega = Math.abs(fieldState.omega);
+      set("t", fieldState.t.toFixed(2));
+      set("v", (fieldState.speed / PX_PER_M).toFixed(2));
+      set("r", omega > 1e-3 ? (fieldState.speed / PX_PER_M / omega).toFixed(2) : "∞");
+      set("ω", fieldState.omega.toFixed(2));
+      set("T", omega > 1e-3 ? (2 * Math.PI / omega).toFixed(2) : "∞");
+      set("φ", ((((fieldState.angle * 180 / Math.PI) % 360) + 360) % 360).toFixed(1));
+    } else if (scene === "induction") {
+      const switchClosed = ui.switchInput.checked;
+      const terminal = switchClosed
+        ? Number(ui.force.value || 2) / (
+          INDUCTION.field * INDUCTION.field * INDUCTION.length * INDUCTION.length / INDUCTION.resistance
+        )
+        : null;
+      set("t", inductionState.t.toFixed(2));
+      set("v", inductionState.v.toFixed(2));
+      set("a", inductionState.a.toFixed(2));
+      set("I", inductionState.current.toFixed(2));
+      set("FA", inductionState.ampere.toFixed(2));
+      set("v0", terminal === null ? "∞" : terminal.toFixed(2));
+      set("PF", inductionState.powerF.toFixed(2));
+      set("PR", inductionState.powerR.toFixed(2));
+    } else {
+      set("t", frictionState.t.toFixed(2));
+      set("v1", frictionState.velocityBlock.toFixed(2));
+      set("v2", frictionState.velocityBoard.toFixed(2));
+      set("vr", (frictionState.velocityBlock - frictionState.velocityBoard).toFixed(2));
+      set("srel", frictionState.srel.toFixed(2));
+      set("f", Math.abs(frictionState.friction).toFixed(2));
+    }
+    if (solveMs > 0) ui.solveTime.textContent = `${solveMs.toFixed(1)} ms / solve`;
+  }
+
+  function updateInterface() {
+    const finished = scene === "accel" && accelState.finished;
+    ui.pause.textContent = finished ? "已到达" : running ? "暂停" : "继续";
+    ui.pause.disabled = finished;
+    ui.status.textContent = finished ? "AT FINISH" : running ? "SOLVER LIVE" : "SOLVER PAUSED";
+    ui.statusWrap.classList.toggle("paused", !running);
+  }
+
+  function drawBackground() {
+    ctx.fillStyle = "#0b1117";
+    ctx.fillRect(0, 0, WIDTH, HEIGHT);
+    ctx.strokeStyle = "rgba(104, 132, 148, .06)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let x = 0; x <= WIDTH; x += 40) { ctx.moveTo(x, 0); ctx.lineTo(x, HEIGHT); }
+    for (let y = 0; y <= HEIGHT; y += 40) { ctx.moveTo(0, y); ctx.lineTo(WIDTH, y); }
+    ctx.stroke();
+    ctx.strokeStyle = "rgba(126, 153, 169, .16)";
+    ctx.strokeRect(14.5, 14.5, WIDTH - 29, HEIGHT - 29);
+  }
+
+  function strokeLine(points, color, width, dash) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width ?? 1;
+    ctx.setLineDash(dash || []);
+    ctx.beginPath();
+    points.forEach((point, index) => {
+      if (index === 0) ctx.moveTo(point.x, point.y);
+      else ctx.lineTo(point.x, point.y);
+    });
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  function drawText(element) {
+    ctx.font = element.font;
+    ctx.textAlign = element.align;
+    ctx.textBaseline = element.baseline;
+
+    if (element.anchor) {
+      const dx = element.x - element.anchor.x;
+      const dy = element.y - element.anchor.y;
+      if (dx * dx + dy * dy > 36) {
+        strokeLine([element.anchor, { x: element.x, y: element.y }], "rgba(140,160,175,.28)", 1);
+        ctx.font = element.font;
+      }
+    }
+
+    if (element.boxed) {
+      ctx.fillStyle = "rgba(11,17,23,.88)";
+      ctx.fillRect(element.x - element.w / 2, element.y - element.h / 2, element.w, element.h);
+      ctx.strokeStyle = `${element.color}66`;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(
+        element.x - element.w / 2 + 0.5, element.y - element.h / 2 + 0.5,
+        element.w - 1, element.h - 1,
+      );
+    }
+
+    ctx.fillStyle = element.color;
+    ctx.fillText(element.text, element.x, element.y + (element.boxed ? 0.5 : 0));
+    ctx.textAlign = "start";
+    ctx.textBaseline = "alphabetic";
+  }
+
+  function drawFlag(element) {
+    ctx.fillStyle = "rgba(243, 201, 105, .85)";
+    for (let row = 0; row < 6; row += 1) {
+      for (let col = 0; col < 2; col += 1) {
+        if ((row + col) % 2 === 0) {
+          ctx.fillRect(element.x + col * 6, element.y + row * 6, 6, 6);
+        }
+      }
+    }
+  }
+
+  function drawPanel(element) {
+    ctx.fillStyle = element.fill;
+    ctx.fillRect(element.x, element.y, element.w, element.h);
+    ctx.strokeStyle = element.stroke;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(element.x + 0.5, element.y + 0.5, element.w - 1, element.h - 1);
+  }
+
+  function drawArrow(element) {
+    const angle = Math.atan2(element.y - element.base.y, element.x - element.base.x);
+    strokeLine([element.base, { x: element.x, y: element.y }], element.color, element.lineWidth || 2);
+    ctx.fillStyle = element.color;
+    ctx.beginPath();
+    ctx.moveTo(element.x, element.y);
+    ctx.lineTo(element.x - 9 * Math.cos(angle - 0.42), element.y - 9 * Math.sin(angle - 0.42));
+    ctx.lineTo(element.x - 9 * Math.cos(angle + 0.42), element.y - 9 * Math.sin(angle + 0.42));
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  function drawRect(element) {
+    if (element.fill) {
+      ctx.fillStyle = element.fill;
+      ctx.fillRect(element.x, element.y, element.w, element.h);
+    }
+    ctx.strokeStyle = element.stroke;
+    ctx.lineWidth = element.lineWidth || 1;
+    ctx.setLineDash(element.dash || []);
+    ctx.strokeRect(element.x + 0.5, element.y + 0.5, element.w - 1, element.h - 1);
+    ctx.setLineDash([]);
+  }
+
+  function drawTimes(element) {
+    const half = element.size;
+    strokeLine(
+      [{ x: element.x - half, y: element.y - half }, { x: element.x + half, y: element.y + half }],
+      element.color, element.lineWidth,
+    );
+    strokeLine(
+      [{ x: element.x + half, y: element.y - half }, { x: element.x - half, y: element.y + half }],
+      element.color, element.lineWidth,
+    );
+  }
+
+  function drawNode(element) {
+    if (element.variant === "car") {
+      ctx.fillStyle = "#63e6d4";
+      ctx.fillRect(element.x - 16, element.y - 11, 32, 22);
+      ctx.fillStyle = "#102c29";
+      ctx.fillRect(element.x - 7, element.y - 4, 14, 8);
+      ctx.fillStyle = "#1b3b37";
+      ctx.fillRect(element.x - 12, element.y + 11, 8, 4);
+      ctx.fillRect(element.x + 4, element.y + 11, 8, 4);
+      return;
+    }
+    if (element.variant === "charge") {
+      const positive = element.sign >= 0;
+      ctx.fillStyle = positive ? "#63e6d4" : "#ffb86d";
+      ctx.beginPath();
+      ctx.arc(element.x, element.y, 11, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#0b1117";
+      ctx.font = "600 14px ui-monospace, SFMono-Regular, Consolas, monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(positive ? "+" : "−", element.x, element.y + 1);
+      ctx.textAlign = "start";
+      ctx.textBaseline = "alphabetic";
+      return;
+    }
+    ctx.fillStyle = "#63e6d4";
+    ctx.fillRect(element.x - 11, element.y - 11, 22, 22);
+    ctx.fillStyle = "#102c29";
+    ctx.fillRect(element.x - 4, element.y - 4, 8, 8);
+  }
+
+  function drawElement(element) {
+    switch (element.kind) {
+      case "line":
+      case "polyline":
+        if (element.points && element.points.length > 1) {
+          strokeLine(element.points, element.color, element.lineWidth, element.dash);
+        }
+        break;
+      case "tick":
+        strokeLine(
+          [{ x: element.x, y: element.y }, { x: element.x, y: element.y + element.height }],
+          element.color, element.lineWidth,
+        );
+        break;
+      case "circle":
+        ctx.strokeStyle = element.color;
+        ctx.lineWidth = element.lineWidth;
+        ctx.setLineDash(element.dash || []);
+        ctx.beginPath();
+        ctx.arc(element.center.x, element.center.y, element.radius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        break;
+      case "arc":
+        ctx.strokeStyle = element.color;
+        ctx.lineWidth = element.lineWidth;
+        ctx.beginPath();
+        ctx.arc(element.x, element.y, element.radius, element.start, element.end, true);
+        ctx.stroke();
+        break;
+      case "cross":
+        strokeLine([{ x: element.x - element.size, y: element.y }, { x: element.x + element.size, y: element.y }], element.color, element.lineWidth);
+        strokeLine([{ x: element.x, y: element.y - element.size }, { x: element.x, y: element.y + element.size }], element.color, element.lineWidth);
+        break;
+      case "dot":
+        ctx.fillStyle = element.color;
+        ctx.beginPath();
+        ctx.arc(element.x, element.y, element.radius, 0, Math.PI * 2);
+        ctx.fill();
+        break;
+      case "flag":
+        drawFlag(element);
+        break;
+      case "panel":
+        drawPanel(element);
+        break;
+      case "rect":
+        drawRect(element);
+        break;
+      case "times":
+        drawTimes(element);
+        break;
+      case "arrow":
+        drawArrow(element);
+        break;
+      case "node":
+        drawNode(element);
+        break;
+      case "text":
+        drawText(element);
+        break;
+      default:
+        break;
+    }
+  }
+
+  function drawOverlay() {
+    if (running) return;
+    ctx.fillStyle = "rgba(7, 11, 15, .58)";
+    ctx.fillRect(0, 0, WIDTH, HEIGHT);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const finished = scene === "accel" && accelState.finished;
+    ctx.fillStyle = finished ? "#f3c969" : "#e8eef3";
+    ctx.font = "500 26px system-ui, sans-serif";
+    ctx.fillText(finished ? "到达终点" : "已暂停", WIDTH / 2, HEIGHT / 2 - 10);
+    ctx.fillStyle = "#8796a2";
+    ctx.font = "12px system-ui, sans-serif";
+    ctx.fillText(
+      finished
+        ? `t = ${accelState.t.toFixed(2)} s · x = 40 m · v = ${accelState.v.toFixed(2)} m/s`
+        : "点击“继续”恢复求解",
+      WIDTH / 2,
+      HEIGHT / 2 + 26,
+    );
+    ctx.textAlign = "start";
+    ctx.textBaseline = "alphabetic";
+  }
+
+  function render() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, WIDTH, HEIGHT);
+    drawBackground();
+
+    const staticScene = getStaticScene();
+    for (const element of staticScene.positions) drawElement(element);
+
+    const dynamicScene = solveDynamic();
+    for (const element of dynamicScene.positions) drawElement(element);
+
+    ui.energyLabels.value = dynamicEnergy.toFixed(2);
+    drawOverlay();
+  }
+
+  function resizeCanvas() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = WIDTH * dpr;
+    canvas.height = HEIGHT * dpr;
+    render();
+  }
+
+  function frame(now) {
+    const realDt = clamp((now - previousTime) / 1000, 0.001, 0.05);
+    previousTime = now;
+    frames += 1;
+    if (running) {
+      const scale = Number(ui.scale.value);
+      const dt = realDt * scale;
+      if (scene === "accel") stepAccel(dt);
+      else if (scene === "orbit") stepOrbit(dt);
+      else if (scene === "field") stepField(dt);
+      else if (scene === "induction") stepInduction(dt);
+      else stepFriction(dt);
+      updateEnergy(solution ? solution.parts || {} : {});
+      updateReadouts(false);
+      if (solveMs > 0) ui.solveTime.textContent = `${solveMs.toFixed(1)} ms / solve`;
+    }
+    render();
+    requestAnimationFrame(frame);
+  }
+
+  function switchScene(next) {
+    scene = next;
+    ui.tabs.forEach((tab) => {
+      const active = tab.dataset.scene === next;
+      tab.classList.toggle("is-active", active);
+      tab.setAttribute("aria-selected", String(active));
+    });
+    buildPanels();
+    resetStates();
+    previousTime = performance.now();
+  }
+
+  ui.tabs.forEach((tab) => {
+    tab.addEventListener("click", () => {
+      if (tab.dataset.scene !== scene) switchScene(tab.dataset.scene);
+    });
+  });
+  ui.reset.addEventListener("click", resetStates);
+  ui.pause.addEventListener("click", () => {
+    if (scene === "accel" && accelState.finished) return;
+    running = !running;
+    updateInterface();
+  });
+  ui.scale.addEventListener("input", () => {
+    ui.scaleValue.value = `${Number(ui.scale.value).toFixed(1)}×`;
+  });
+  ui.field.addEventListener("input", () => {
+    ui.fieldValue.value = `${Number(ui.field.value).toFixed(1)}×`;
+    warmField = null;
+    render();
+  });
+  ui.charge.addEventListener("change", () => {
+    warmField = null;
+    render();
+  });
+  ui.mu.addEventListener("input", () => {
+    ui.muValue.value = Number(ui.mu.value).toFixed(2);
+    render();
+  });
+  ui.force.addEventListener("input", () => {
+    ui.forceValue.value = `${Number(ui.force.value).toFixed(1)} N`;
+    warmInduction = null;
+    staticCache = { key: "", result: null };
+    render();
+  });
+  ui.switchInput.addEventListener("change", () => {
+    inductionState = createInductionState();
+    warmInduction = null;
+    solution = null;
+    dynamicWarm = null;
+    staticCache = { key: "", result: null };
+    render();
+  });
+  ui.vectors.addEventListener("change", () => { dynamicWarm = null; render(); });
+  ui.graph.addEventListener("change", () => { dynamicWarm = null; render(); });
+  ui.labels.addEventListener("change", () => { dynamicWarm = null; render(); });
+  window.addEventListener("keydown", (event) => {
+    if (event.code === "Space" && !(event.target instanceof HTMLButtonElement)) {
+      event.preventDefault();
+      if (scene === "accel" && accelState.finished) return;
+      running = !running;
+      updateInterface();
+    }
+  });
+  window.addEventListener("resize", resizeCanvas);
+
+  buildPanels();
+  resetStates();
+  resizeCanvas();
+  requestAnimationFrame(frame);
+})();

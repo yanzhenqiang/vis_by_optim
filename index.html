@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="一个用统一优化目标驱动物理、行为、规则和布局的极简游戏引擎 Demo。">
+  <title>OptiPlay — 优化即运动</title>
+  <link rel="stylesheet" href="style.css?v=4">
+  <script src="engine.js?v=4" defer></script>
+  <script src="game.js?v=4" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="./" aria-label="OptiPlay 首页">
+        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span><strong>OptiPlay</strong><small>OPTIMIZATION-NATIVE GAME ENGINE</small></span>
+      </a>
+      <div class="live-status"><span class="live-dot"></span><span id="engineStatus">OPTIMIZER LIVE</span></div>
+    </header>
+
+    <main class="workspace">
+      <section class="stage-panel" aria-label="游戏画布">
+        <div class="stage-heading">
+          <div>
+            <p class="eyebrow">EXPERIMENT 01 / 能量采集</p>
+            <h1>运动，就是优化的解。</h1>
+          </div>
+          <div class="stage-actions">
+            <button class="button button-secondary" id="resetBtn" type="button">重置</button>
+            <button class="button button-primary" id="pauseBtn" type="button">暂停</button>
+          </div>
+        </div>
+
+        <div class="canvas-frame">
+          <canvas id="gameCanvas" width="960" height="600" tabindex="0" aria-label="优化驱动的小游戏。使用 WASD 或方向键控制青色方块。"></canvas>
+          <div class="canvas-caption"><span id="modeCaption">AUTO NAVIGATION</span><span id="solveTime">0.0 ms / solve</span></div>
+        </div>
+
+        <div class="stage-footer">
+          <div class="legend" aria-label="图例">
+            <span><i class="legend-player"></i>玩家 · 匀速目标</span>
+            <span><i class="legend-enemy"></i>对手 · 行为目标</span>
+            <span><i class="legend-pickup"></i>能量块</span>
+            <span><i class="legend-plan"></i>未来轨迹</span>
+          </div>
+          <p><kbd>WASD</kbd> / <kbd>方向键</kbd> 接管方向</p>
+        </div>
+      </section>
+
+      <aside class="control-panel" aria-label="优化器控制面板">
+        <section class="panel-section objective-section">
+          <div class="section-title"><span>01</span><h2>统一目标函数</h2></div>
+          <p class="section-copy">每一帧联合优化所有角色未来的速度，只执行第一步。</p>
+          <div class="formula" aria-label="运动、平滑、物理约束、游戏行为、布局与标注之和">
+            <span>min</span>
+            <strong>Σ<sub>t</sub> E<sub>motion</sub> + E<sub>smooth</sub><br>+ E<sub>constraint</sub> + E<sub>behavior</sub><br>+ E<sub>layout</sub> + E<sub>label</sub></strong>
+          </div>
+          <div class="variable-key"><span><i class="key-motion"></i>期望运动</span><span><i class="key-constraint"></i>静态约束</span><span><i class="key-behavior"></i>游戏行为</span><span><i class="key-label"></i>标注布局</span></div>
+        </section>
+
+        <section class="panel-section">
+          <div class="section-title"><span>02</span><h2>实时能量分解</h2></div>
+          <div class="energy-list">
+            <div class="energy-row" data-energy="motion">
+              <div><span>匀速运动</span><output id="energyMotion">0.00</output></div>
+              <div class="energy-track"><i id="barMotion"></i></div>
+            </div>
+            <div class="energy-row" data-energy="constraints">
+              <div><span>边界 / 避障</span><output id="energyConstraints">0.00</output></div>
+              <div class="energy-track"><i id="barConstraints"></i></div>
+            </div>
+            <div class="energy-row" data-energy="behavior">
+              <div><span>追踪 / 环绕</span><output id="energyBehavior">0.00</output></div>
+              <div class="energy-track"><i id="barBehavior"></i></div>
+            </div>
+            <div class="energy-row" data-energy="game">
+              <div><span>游戏策略</span><output id="energyGame">0.00</output></div>
+              <div class="energy-track"><i id="barGame"></i></div>
+            </div>
+            <div class="energy-row" data-energy="labels">
+              <div><span>标注布局</span><output id="energyLabels">0.00</output></div>
+              <div class="energy-track"><i id="barLabels"></i></div>
+            </div>
+          </div>
+          <p class="layout-readout">HUD 布局能量 <output id="energyLayout">0.00</output><span>同一求解器</span></p>
+        </section>
+
+        <section class="panel-section controls-section">
+          <div class="section-title"><span>03</span><h2>调整优化问题</h2></div>
+          <label class="range-control" for="speedInput">
+            <span>期望速度 <output id="speedValue">78 px/s</output></span>
+            <input id="speedInput" type="range" min="35" max="120" value="78" step="1">
+          </label>
+          <label class="range-control" for="constraintInput">
+            <span>物理约束权重 <output id="constraintValue">10.0</output></span>
+            <input id="constraintInput" type="range" min="2" max="20" value="10" step="0.5">
+          </label>
+          <label class="toggle-control" for="autoInput">
+            <span><strong>自动导航</strong><small>寻找能量块并规避对手</small></span>
+            <input id="autoInput" type="checkbox" checked>
+            <i aria-hidden="true"></i>
+          </label>
+          <label class="toggle-control" for="planInput">
+            <span><strong>显示优化过程</strong><small>未来轨迹与速度矢量</small></span>
+            <input id="planInput" type="checkbox" checked>
+            <i aria-hidden="true"></i>
+          </label>
+          <label class="toggle-control" for="labelsInput">
+            <span><strong>显示标注</strong><small>每个物体的标注位置都在被优化</small></span>
+            <input id="labelsInput" type="checkbox" checked>
+            <i aria-hidden="true"></i>
+          </label>
+        </section>
+
+        <section class="panel-section scope-section">
+          <div class="section-title"><span>04</span><h2>优化范围</h2></div>
+          <ul class="scope-list">
+            <li><span class="scope-ok">优化</span><div><strong>运动轨迹</strong><small>玩家 / 敌人未来速度与位置</small></div></li>
+            <li><span class="scope-ok">优化</span><div><strong>物体标注</strong><small>位置、与所属方块关系、互相避让</small></div></li>
+            <li><span class="scope-ok">优化</span><div><strong>HUD 布局</strong><small>顶部信息块的锚定与防重叠</small></div></li>
+            <li><span class="scope-ok">优化</span><div><strong>能量块 / 障碍摆放</strong><small>生成与关卡布局位置</small></div></li>
+            <li><span class="scope-fixed">声明</span><div><strong>方块图元</strong><small>形状、尺寸、颜色本身固定</small></div></li>
+          </ul>
+        </section>
+
+        <div class="panel-note"><span>NOTE</span><p>所有约束都是可权衡的软约束。出现绕行或减速，不是预设动画，而是当前目标函数的最优折中。</p></div>
+      </aside>
+    </main>
+
+    <section class="system-strip" aria-label="统一优化架构">
+      <article><span>01 / PHYSICS</span><h2>物理 = 约束</h2><p>边界、障碍与平滑运动共同塑造下一步状态。</p></article>
+      <article><span>02 / GAMEPLAY</span><h2>行为 = 目标</h2><p>追踪、环绕和采集只改变目标，不改求解器。</p></article>
+      <article><span>03 / RENDERING</span><h2>布局 = 优化</h2><p>HUD 位置同样由锚定、间距与防重叠目标求得。</p></article>
+    </section>
+
+    <footer class="page-footer"><span>ZERO DEPENDENCIES · CANVAS 2D · ADAM OPTIMIZER</span><span>没有预设轨迹，只有不断求解。</span></footer>
+  </div>
+</body>
+</html>
