@@ -121,7 +121,7 @@
     induction: {
       title: "电磁感应 · 2024 全国甲卷 12 题",
       caption: "ELECTROMAGNETIC INDUCTION",
-      copy: "金属棒在恒力 F 下切割磁感线：安培力随速度增大，合力最终归零。求解器不知道 v₀ = FR/(B²L²)，只知道每一步“力 = ma”和回路的残差要最小。断开 S 后电容串入回路，棒将一直加速。",
+      copy: "金属棒在恒力 F 下切割磁感线：安培力随速度增大，合力最终归零。求解器不知道 v₀ = FR/(B²L²)，只知道每一步“力 = ma”和回路的残差要最小。断开 S 后电容串入回路，棒将一直加速。✦ 提示：开启“显示矢量”后可直接拖拽左侧力箭头的小手柄改变 F。",
       formula: "S 闭合：Σₖ ‖m aₖ − (F − B²L²vₖ/R)‖²<br>S 断开：Σₖ [力残差²<br>+ 0.3·(Rİₖ + Iₖ/C − BL aₖ)²]",
       keys: [["motion", "恒力 F"], ["constraint", "安培阻力"], ["behavior", "电容充电"]],
       energies: [["residual", "牛顿定律残差"]],
@@ -158,6 +158,24 @@
   let dynamicWarm = null;
   let dynamicEnergy = 0;
   let staticCache = { key: "", result: null };
+
+  const interaction = {
+    dragging: null,   // { handle: string, dx: number, dy: number }
+    hover: null,      // handle id under cursor
+  };
+
+  function getInductionForceBase() {
+    const rodPx = INDUCTION.rodStartX + inductionState.x * INDUCTION.pxPerMeter;
+    return { x: rodPx, y: 268 };
+  }
+
+  function getInductionForceFromDrag() {
+    if (!interaction.dragging || interaction.dragging.handle !== "induction-force-tip") return null;
+    const base = getInductionForceBase();
+    const dx = interaction.dragging.dx;
+    const dxClamped = clamp(dx, -108, 108);
+    return dxClamped / 18;  // 18 px per N
+  }
 
   const trackX = (meters) => TRACK.x0 + (meters / TRACK.distance) * (TRACK.x1 - TRACK.x0);
   const graphValueMax = () => {
@@ -241,6 +259,8 @@
     warmOrbit = null;
     warmField = null;
     warmInduction = null;
+    interaction.dragging = null;
+    interaction.hover = null;
     solution = null;
     dynamicWarm = null;
     dynamicEnergy = 0;
@@ -459,7 +479,18 @@
   }
 
   function stepInduction(dt) {
-    const force = Number(ui.force.value || 2);
+    const dragForce = getInductionForceFromDrag();
+    let force;
+    if (dragForce !== null) {
+      force = dragForce;
+      const clamped = clamp(force, 0.5, 6);
+      if (Math.abs(clamped - Number(ui.force.value || 2)) > 0.01) {
+        ui.force.value = String(Number(clamped.toFixed(1)));
+        ui.forceValue.textContent = `${Number(clamped.toFixed(1))} N`;
+      }
+    } else {
+      force = Number(ui.force.value || 2);
+    }
     const switchClosed = ui.switchInput.checked;
     const start = performance.now();
     const solved = inductionSolver.solve(
@@ -1205,7 +1236,6 @@
 
     if (ui.vectors.checked) {
       const vLength = clamp(v * 30, 6, 150);
-      const fLength = clamp(force * 18, 12, 90);
       const faLength = clamp(ampere * 20, 0, 130);
 
       const vArrow = arrowElement("induction-v", { x: rodX, y: 350 }, rodX + vLength, 350, "#f3c969");
@@ -1215,11 +1245,56 @@
         weight: 10, w: 12, h: 12, font: FONT_TAG, collide: false,
       }));
 
-      const fArrow = arrowElement("induction-f", { x: rodX, y: 268 }, rodX + fLength, 268, "#63e6d4");
+      const forceBase = { x: rodX, y: 268 };
+      let forceTip;
+      if (interaction.dragging && interaction.dragging.handle === "induction-force-tip") {
+        forceTip = {
+          x: forceBase.x + interaction.dragging.dx,
+          y: forceBase.y + interaction.dragging.dy,
+        };
+      } else {
+        const fPx = clamp(Number(ui.force.value || 2) * 18, -108, 108);
+        forceTip = { x: forceBase.x + fPx, y: forceBase.y };
+      }
+      const forceDx = forceTip.x - forceBase.x;
+      const forcePx = clamp(forceDx, -108, 108);
+      const forceN = forcePx / 18;
+
+      const fArrow = arrowElement("induction-f", forceBase, forceTip.x, forceTip.y, "#63e6d4");
+      fArrow.hit = null;
       elements.push(fArrow);
-      const fTag = tagAnchor(fArrow.x + 12, 268);
-      elements.push(mkText("induction-tag-f", "F", fTag.x, fTag.y, "#63e6d4", {
-        weight: 10, w: 12, h: 12, font: FONT_TAG, collide: false,
+      const fTag = tagAnchor(forceTip.x + 12, forceTip.y);
+      const fLabel = forceN >= 0 ? "F" : "F ←";
+      elements.push(mkText("induction-tag-f", fLabel, fTag.x, fTag.y, "#63e6d4", {
+        weight: 10, w: 18, h: 12, font: FONT_TAG, collide: false,
+      }));
+
+      // 拖拽手柄：末端一个圆圈，可抓
+      const handleActive = interaction.dragging?.handle === "induction-force-tip";
+      const handleHover = interaction.hover === "induction-force-tip";
+      const handleR = handleActive ? 9 : handleHover ? 8 : 6;
+      elements.push({
+        id: "induction-force-handle", kind: "circle",
+        x: forceTip.x, y: forceTip.y, radius: handleR,
+        fill: handleActive ? "#63e6d4" : "rgba(99,230,212,.45)",
+        stroke: "#63e6d4", lineWidth: 1.8,
+        hit: { kind: "circle", radius: 14 },
+        interactive: {
+          handle: "induction-force-tip",
+          base: forceBase,
+        },
+      });
+      // 水平虚线：只有 Fx 分量影响加速度，垂直分量是装饰
+      if (Math.abs(forceTip.y - forceBase.y) > 4) {
+        elements.push({
+          id: "induction-force-proj", kind: "line",
+          points: [forceTip, { x: forceTip.x, y: forceBase.y }],
+          color: "rgba(99,230,212,.28)", lineWidth: 1, dash: [3, 3],
+        });
+      }
+      const forceReadout = `F = ${forceN.toFixed(2)} N`;
+      elements.push(mkText("induction-label-f-live", forceReadout, 76, 286, "#63e6d4", {
+        weight: 16, w: labelWidth(forceReadout), h: 14, collide: false,
       }));
 
       if (faLength > 6) {
@@ -1621,15 +1696,26 @@
           element.color, element.lineWidth,
         );
         break;
-      case "circle":
-        ctx.strokeStyle = element.color;
-        ctx.lineWidth = element.lineWidth;
-        ctx.setLineDash(element.dash || []);
-        ctx.beginPath();
-        ctx.arc(element.center.x, element.center.y, element.radius, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.setLineDash([]);
+      case "circle": {
+        const cx = element.center ? element.center.x : element.x;
+        const cy = element.center ? element.center.y : element.y;
+        if (element.fill) {
+          ctx.fillStyle = element.fill;
+          ctx.beginPath();
+          ctx.arc(cx, cy, element.radius, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        if (element.color || element.stroke) {
+          ctx.strokeStyle = element.stroke || element.color;
+          ctx.lineWidth = element.lineWidth || 1;
+          ctx.setLineDash(element.dash || []);
+          ctx.beginPath();
+          ctx.arc(cx, cy, element.radius, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
         break;
+      }
       case "arc":
         ctx.strokeStyle = element.color;
         ctx.lineWidth = element.lineWidth;
@@ -1802,6 +1888,87 @@
       running = !running;
       updateInterface();
     }
+  });
+
+  function canvasPoint(event) {
+    const rect = canvas.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    return {
+      x: (event.clientX - rect.left) * WIDTH / rect.width,
+      y: (event.clientY - rect.top) * HEIGHT / rect.height,
+    };
+  }
+
+  function findInteractiveHandle(point) {
+    // 只在 induction 场景、向量开启时交互
+    if (scene !== "induction" || !ui.vectors.checked) return null;
+    const base = getInductionForceBase();
+    const drag = interaction.dragging;
+    const dx = drag ? drag.dx : Number(ui.force.value || 2) * 18;
+    const dy = drag ? drag.dy : 0;
+    const tip = { x: base.x + dx, y: base.y + dy };
+    const dist = Math.hypot(point.x - tip.x, point.y - tip.y);
+    if (dist <= 16) return "induction-force-tip";
+    return null;
+  }
+
+  canvas.addEventListener("pointerdown", (event) => {
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    const point = canvasPoint(event);
+    const handle = findInteractiveHandle(point);
+    if (!handle) return;
+    if (handle === "induction-force-tip") {
+      const base = getInductionForceBase();
+      const tip = {
+        x: base.x + (interaction.dragging?.dx ?? Number(ui.force.value || 2) * 18),
+        y: base.y + (interaction.dragging?.dy ?? 0),
+      };
+      interaction.dragging = {
+        handle,
+        pointerOffsetX: point.x - tip.x,
+        pointerOffsetY: point.y - tip.y,
+        dx: tip.x - base.x,
+        dy: tip.y - base.y,
+      };
+    }
+    canvas.setPointerCapture(event.pointerId);
+    canvas.style.cursor = "grabbing";
+    event.preventDefault();
+  });
+
+  canvas.addEventListener("pointermove", (event) => {
+    const point = canvasPoint(event);
+    if (interaction.dragging) {
+      const base = getInductionForceBase();
+      const rawTipX = point.x - interaction.dragging.pointerOffsetX;
+      const rawTipY = point.y - interaction.dragging.pointerOffsetY;
+      // 水平分量是有效力，垂直分量是装饰；dx 限幅 ±6 N
+      let dx = rawTipX - base.x;
+      // 允许 dx 到 -6..6 N × 18 px/N = ±108
+      dx = clamp(dx, -108, 108);
+      interaction.dragging.dx = dx;
+      interaction.dragging.dy = rawTipY - base.y;
+      event.preventDefault();
+      return;
+    }
+    const handle = findInteractiveHandle(point);
+    if (handle !== interaction.hover) {
+      interaction.hover = handle;
+      canvas.style.cursor = handle ? "grab" : "";
+      render();
+    }
+  });
+
+  canvas.addEventListener("pointerup", (event) => {
+    if (!interaction.dragging) return;
+    interaction.dragging = null;
+    canvas.releasePointerCapture?.(event.pointerId);
+    canvas.style.cursor = "";
+    render();
+  });
+
+  canvas.addEventListener("pointerleave", () => {
+    if (!interaction.dragging) interaction.hover = null;
   });
   window.addEventListener("resize", resizeCanvas);
 
