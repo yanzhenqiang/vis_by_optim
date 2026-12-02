@@ -108,14 +108,15 @@
     friction: {
       title: "木板与滑块的摩擦",
       caption: "TWO-BODY FRICTION",
-      copy: "滑块以 v₀ 滑上木板，木板放在光滑地面上。两者之间的摩擦力总与相对滑动反向；求解器不解共同速度，只让两个受力残差尽可能小。",
-      formula: "Σₖ ‖m₁a₁ − fₖ‖² + ‖m₂a₂ + fₖ‖²<br>fₖ = −μ m₁ g·tanh((v₁ − v₂)/ε)",
+      copy: "滑块以 v₀ 滑上木板，木板放在光滑地面上。两者之间的摩擦力总与相对滑动反向；求解器不解共同速度，只让两个受力残差尽可能小。✦ 提示：开启“显示矢量”后可直接拖拽滑块上的蓝色手柄，给滑块施加水平外力，观察摩擦力如何随之改变。",
+      formula: "Σₖ ‖m₁a₁ − fₖ − F_ext‖² + ‖m₂a₂ + fₖ‖²<br>fₖ = −μ m₁ g·tanh((v₁ − v₂)/ε)",
       keys: [["motion", "滑块受力"], ["constraint", "木板受力"], ["behavior", "摩擦方向"]],
       energies: [["block", "滑块残差"], ["board", "木板残差"]],
       energyScale: 1,
       readouts: [
         ["时间", "t", "s"], ["滑块速度", "v1", "m/s"], ["木板速度", "v2", "m/s"],
         ["相对速度", "vr", "m/s"], ["相对位移", "srel", "m"], ["摩擦力", "f", "N"],
+        ["外力", "Fext", "N"],
       ],
     },
     induction: {
@@ -177,6 +178,24 @@
     return dxClamped / 18;  // 18 px per N
   }
 
+  function getFrictionForceBase() {
+    const boardH = FRICTION.boardHeight * PX_PER_M;
+    const blockH = FRICTION.blockHeight * PX_PER_M;
+    const blockCenter = frictionX(frictionState.blockX);
+    const blockMidY = FRICTION.groundY - boardH - blockH / 2;
+    return { x: blockCenter, y: blockMidY };
+  }
+
+  // 摩擦场景的外力在拖拽松开后保持（存于 frictionState.externalForce），
+  // 拖回原点附近自动归零，重置按钮也会清零。
+  function getFrictionExternalForce() {
+    if (interaction.dragging && interaction.dragging.handle === "friction-force-tip") {
+      const dx = clamp(interaction.dragging.dx, -120, 120);
+      frictionState.externalForce = dx / 24;  // 24 px per N, 范围 ±5 N
+    }
+    return frictionState.externalForce;
+  }
+
   const trackX = (meters) => TRACK.x0 + (meters / TRACK.distance) * (TRACK.x1 - TRACK.x0);
   const graphValueMax = () => {
     if (scene === "accel") return 14;
@@ -203,6 +222,7 @@
       velocityBoard: 0,
       srel: 0,
       friction: 0,
+      externalForce: 0,
       historyBlock: [],
       historyBoard: [],
       lastSample: -1,
@@ -437,6 +457,7 @@
         massBoard: FRICTION.massBoard,
         gravity: FRICTION.gravity,
         smoothing: 0.1,
+        externalForce: getFrictionExternalForce(),
       },
       null,
     );
@@ -445,8 +466,8 @@
 
     const accelBlock = (solved.x[0] - frictionState.velocityBlock) / 0.05;
     const accelBoard = (solved.x[1] - frictionState.velocityBoard) / 0.05;
-    const nextBlock = Math.max(0, frictionState.velocityBlock + accelBlock * dt);
-    const nextBoard = Math.max(0, frictionState.velocityBoard + accelBoard * dt);
+    const nextBlock = clamp(frictionState.velocityBlock + accelBlock * dt, -40, 40);
+    const nextBoard = clamp(frictionState.velocityBoard + accelBoard * dt, -40, 40);
 
     frictionState.blockX += 0.5 * (frictionState.velocityBlock + nextBlock) * dt;
     frictionState.boardX += 0.5 * (frictionState.velocityBoard + nextBoard) * dt;
@@ -470,8 +491,10 @@
     }
 
     const boardRight = frictionX(frictionState.boardX + FRICTION.boardWidth / 2);
+    const boardLeft = frictionX(frictionState.boardX - FRICTION.boardWidth / 2);
     if (frictionState.t > 9 || boardRight > WIDTH - 40
-      || frictionX(frictionState.blockX) > WIDTH - 30) {
+      || frictionX(frictionState.blockX) > WIDTH - 30
+      || frictionX(frictionState.blockX) < 50 || boardLeft < 20) {
       frictionState = createFrictionState();
       solution = null;
       dynamicWarm = null;
@@ -1182,6 +1205,36 @@
           boardCenter + boardLength, FRICTION.groundY + 16, "#f3c969",
         ));
       }
+
+      // 可拖拽外力 F_ext 作用在滑块上：拖手柄改变大小与方向，松开保持
+      const forceBase = getFrictionForceBase();
+      let forceTip;
+      if (interaction.dragging && interaction.dragging.handle === "friction-force-tip") {
+        forceTip = {
+          x: forceBase.x + interaction.dragging.dx,
+          y: forceBase.y + interaction.dragging.dy,
+        };
+      } else {
+        forceTip = { x: forceBase.x + frictionState.externalForce * 24, y: forceBase.y };
+      }
+      const fExt = frictionState.externalForce;
+      if (Math.abs(fExt) > 0.05) {
+        const fArrow = arrowElement("friction-ext-f", forceBase, forceTip.x, forceTip.y, "#7cc4ff");
+        elements.push(fArrow);
+      }
+      const fLabel = `F = ${fExt.toFixed(2)} N`;
+      elements.push(mkText("friction-ext-f-label", fLabel, forceBase.x, forceBase.y - 22, "#7cc4ff", {
+        weight: 10, w: labelWidth(fLabel), h: 14, collide: false,
+      }));
+      const fHandleActive = interaction.dragging?.handle === "friction-force-tip";
+      const fHandleHover = interaction.hover === "friction-force-tip";
+      const fHandleR = fHandleActive ? 9 : fHandleHover ? 8 : 6;
+      elements.push({
+        id: "friction-force-handle", kind: "circle",
+        x: forceTip.x, y: forceTip.y, radius: fHandleR,
+        fill: fHandleActive ? "#7cc4ff" : "rgba(124,196,255,.45)",
+        stroke: "#7cc4ff", lineWidth: 1.8,
+      });
     }
 
     if (ui.labels.checked) {
@@ -1526,6 +1579,7 @@
       set("vr", (frictionState.velocityBlock - frictionState.velocityBoard).toFixed(2));
       set("srel", frictionState.srel.toFixed(2));
       set("f", Math.abs(frictionState.friction).toFixed(2));
+      set("Fext", frictionState.externalForce.toFixed(2));
     }
     if (solveMs > 0) ui.solveTime.textContent = `${solveMs.toFixed(1)} ms / solve`;
   }
@@ -1899,16 +1953,34 @@
     };
   }
 
+  // 返回手柄的 base、默认 dx（像素）与 dx 限幅；不同场景共用同一套拖拽逻辑
+  function handleInfo(handle) {
+    if (handle === "induction-force-tip") {
+      return { base: getInductionForceBase(), dx: Number(ui.force.value || 2) * 18, maxDx: 108 };
+    }
+    if (handle === "friction-force-tip") {
+      return { base: getFrictionForceBase(), dx: frictionState.externalForce * 24, maxDx: 120 };
+    }
+    return null;
+  }
+
   function findInteractiveHandle(point) {
-    // 只在 induction 场景、向量开启时交互
-    if (scene !== "induction" || !ui.vectors.checked) return null;
-    const base = getInductionForceBase();
-    const drag = interaction.dragging;
-    const dx = drag ? drag.dx : Number(ui.force.value || 2) * 18;
-    const dy = drag ? drag.dy : 0;
-    const tip = { x: base.x + dx, y: base.y + dy };
-    const dist = Math.hypot(point.x - tip.x, point.y - tip.y);
-    if (dist <= 16) return "induction-force-tip";
+    if (!ui.vectors.checked) return null;
+    if (scene === "induction") {
+      const info = handleInfo("induction-force-tip");
+      const drag = interaction.dragging;
+      const dx = drag ? drag.dx : info.dx;
+      const dy = drag ? drag.dy : 0;
+      const tip = { x: info.base.x + dx, y: info.base.y + dy };
+      if (Math.hypot(point.x - tip.x, point.y - tip.y) <= 16) return "induction-force-tip";
+    } else if (scene === "friction") {
+      const info = handleInfo("friction-force-tip");
+      const drag = interaction.dragging;
+      const dx = drag ? drag.dx : info.dx;
+      const dy = drag ? drag.dy : 0;
+      const tip = { x: info.base.x + dx, y: info.base.y + dy };
+      if (Math.hypot(point.x - tip.x, point.y - tip.y) <= 16) return "friction-force-tip";
+    }
     return null;
   }
 
@@ -1917,10 +1989,11 @@
     const point = canvasPoint(event);
     const handle = findInteractiveHandle(point);
     if (!handle) return;
-    if (handle === "induction-force-tip") {
-      const base = getInductionForceBase();
+    const info = handleInfo(handle);
+    if (info) {
+      const base = info.base;
       const tip = {
-        x: base.x + (interaction.dragging?.dx ?? Number(ui.force.value || 2) * 18),
+        x: base.x + (interaction.dragging?.dx ?? info.dx),
         y: base.y + (interaction.dragging?.dy ?? 0),
       };
       interaction.dragging = {
@@ -1929,6 +2002,7 @@
         pointerOffsetY: point.y - tip.y,
         dx: tip.x - base.x,
         dy: tip.y - base.y,
+        maxDx: info.maxDx,
       };
     }
     canvas.setPointerCapture(event.pointerId);
@@ -1939,13 +2013,12 @@
   canvas.addEventListener("pointermove", (event) => {
     const point = canvasPoint(event);
     if (interaction.dragging) {
-      const base = getInductionForceBase();
+      const info = handleInfo(interaction.dragging.handle);
+      const base = info.base;
       const rawTipX = point.x - interaction.dragging.pointerOffsetX;
       const rawTipY = point.y - interaction.dragging.pointerOffsetY;
-      // 水平分量是有效力，垂直分量是装饰；dx 限幅 ±6 N
-      let dx = rawTipX - base.x;
-      // 允许 dx 到 -6..6 N × 18 px/N = ±108
-      dx = clamp(dx, -108, 108);
+      // 水平分量是有效力，垂直分量是装饰；dx 按场景限幅
+      let dx = clamp(rawTipX - base.x, -info.maxDx, info.maxDx);
       interaction.dragging.dx = dx;
       interaction.dragging.dy = rawTipY - base.y;
       event.preventDefault();

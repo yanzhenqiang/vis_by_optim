@@ -915,6 +915,7 @@
       const gravity = params.gravity ?? 9.8;
       const frictionMax = (params.mu ?? 0.2) * massBlock * gravity;
       const smoothing = params.smoothing ?? 0.1;
+      const externalForce = params.externalForce ?? 0;
 
       // A constant seed makes the interior residuals cancel, which leaves the
       // optimiser on a flat plateau; a constant acceleration seed overshoots the
@@ -931,8 +932,8 @@
         } else {
           const relative = guessBlock - guessBoard;
           const friction = -frictionMax * Math.tanh(relative / smoothing);
-          guessBlock = clamp(guessBlock + friction / massBlock * dt, 0, 40);
-          guessBoard = clamp(guessBoard - friction / massBoard * dt, 0, 40);
+          guessBlock = clamp(guessBlock + (friction + externalForce) / massBlock * dt, -40, 40);
+          guessBoard = clamp(guessBoard - friction / massBoard * dt, -40, 40);
           initial[index] = guessBlock;
           initial[index + 1] = guessBoard;
         }
@@ -952,7 +953,7 @@
           const friction = -frictionMax * tanh;
           const frictionGradient = -frictionMax * (1 - tanh * tanh) / smoothing;
 
-          const blockResidual = massBlock * (blockVelocity - previousBlock) / dt - friction;
+          const blockResidual = massBlock * (blockVelocity - previousBlock) / dt - friction - externalForce;
           const boardResidual = massBoard * (boardVelocity - previousBoard) / dt + friction;
           parts.block += blockResidual * blockResidual;
           parts.board += boardResidual * boardResidual;
@@ -973,7 +974,8 @@
 
       const project = (variables) => {
         for (let index = 0; index < variables.length; index += 1) {
-          variables[index] = clamp(variables[index], 0, 40);
+          // 允许负速度：向左施加的外力可让滑块反向运动
+          variables[index] = clamp(variables[index], -40, 40);
         }
       };
 
