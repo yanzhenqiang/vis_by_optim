@@ -82,7 +82,7 @@
     orbit: {
       title: "匀速圆周运动",
       caption: "UNIFORM CIRCULAR MOTION",
-      copy: "半径 R = 2.5 m，速率 v = 2.0 m/s。目标只有三条：到圆心距离恒定、速率恒定、速度沿切线。",
+      copy: "半径 R = 2.5 m，速率 v = 2.0 m/s。目标只有三条：到圆心距离恒定、速率恒定、速度沿切线。✦ 提示：开启“显示矢量”后，拖动半径线中点即可改变 R。",
       formula: "Σₖ w₁(‖pₖ − c‖ − R)²<br>+ w₂(‖vₖ‖ − v₀)² + w₃(vₖ·u_r)²",
       keys: [["constraint", "圆约束"], ["behavior", "速率"], ["plan", "切向"]],
       energies: [["circle", "圆约束"], ["speed", "速率恒定"], ["tangent", "切向约束"]],
@@ -262,6 +262,8 @@
   const labelWidth = (text) => Math.max(38, text.length * 6 + 14);
 
   function resetStates() {
+    CIRCLE.radius = 170;
+    CIRCLE.meters = 2.5;
     accelState = {
       t: 0, x: 0, v: ACCEL.v0, a: ACCEL.a, finished: false, history: [], lastSample: -1,
     };
@@ -1012,6 +1014,20 @@
       points: [{ x: CIRCLE.x, y: CIRCLE.y }, { x: bx, y: by }],
       color: "rgba(184,198,209,.38)", lineWidth: 1,
     });
+
+    if (ui.vectors.checked) {
+      // 半径手柄：拖动半径线中点改变 R，ω、a_c、T 随之变化
+      const hx = (CIRCLE.x + bx) / 2;
+      const hy = (CIRCLE.y + by) / 2;
+      const rActive = interaction.dragging?.handle === "orbit-radius";
+      const rHover = interaction.hover === "orbit-radius";
+      elements.push({
+        id: "orbit-radius-handle", kind: "circle",
+        x: hx, y: hy, radius: rActive ? 9 : rHover ? 8 : 6,
+        fill: rActive ? "rgba(243,201,105,.9)" : "rgba(243,201,105,.22)",
+        stroke: "#f3c969", lineWidth: 1.6,
+      });
+    }
 
     const shownTheta = ((orbitState.theta % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
     elements.push({
@@ -1953,8 +1969,26 @@
     };
   }
 
+  // 拖动半径手柄：改变圆周半径，并把小球按当前角度投影到新圆上
+  function applyOrbitRadius(newRadius) {
+    const r = clamp(newRadius, 100, 250);
+    CIRCLE.radius = r;
+    CIRCLE.meters = r / PX_PER_M;
+    const dx = orbitState.position.x - CIRCLE.x;
+    const dy = orbitState.position.y - CIRCLE.y;
+    const len = Math.hypot(dx, dy) || 1;
+    orbitState.position.x = CIRCLE.x + dx / len * r;
+    orbitState.position.y = CIRCLE.y + dy / len * r;
+    orbitState.omega = orbitState.speed / r;
+    staticCache = { key: "", result: null };
+    updateReadouts(true);
+  }
+
   // 返回手柄的 base、默认 dx（像素）与 dx 限幅；不同场景共用同一套拖拽逻辑
   function handleInfo(handle) {
+    if (handle === "orbit-radius") {
+      return { base: { x: CIRCLE.x, y: CIRCLE.y }, dx: CIRCLE.radius / 2, maxDx: 250 };
+    }
     if (handle === "induction-force-tip") {
       return { base: getInductionForceBase(), dx: Number(ui.force.value || 2) * 18, maxDx: 108 };
     }
@@ -1966,7 +2000,11 @@
 
   function findInteractiveHandle(point) {
     if (!ui.vectors.checked) return null;
-    if (scene === "induction") {
+    if (scene === "orbit") {
+      const hx = (CIRCLE.x + orbitState.position.x) / 2;
+      const hy = (CIRCLE.y + orbitState.position.y) / 2;
+      if (Math.hypot(point.x - hx, point.y - hy) <= 14) return "orbit-radius";
+    } else if (scene === "induction") {
       const info = handleInfo("induction-force-tip");
       const drag = interaction.dragging;
       const dx = drag ? drag.dx : info.dx;
@@ -1989,6 +2027,19 @@
     const point = canvasPoint(event);
     const handle = findInteractiveHandle(point);
     if (!handle) return;
+    if (handle === "orbit-radius") {
+      // 记录起拖时的半径与指针到圆心的距离，拖动时按增量改变半径
+      interaction.dragging = {
+        handle,
+        kind: "radius",
+        radiusStart: CIRCLE.radius,
+        distStart: Math.hypot(point.x - CIRCLE.x, point.y - CIRCLE.y),
+      };
+      canvas.setPointerCapture(event.pointerId);
+      canvas.style.cursor = "grabbing";
+      event.preventDefault();
+      return;
+    }
     const info = handleInfo(handle);
     if (info) {
       const base = info.base;
@@ -2013,6 +2064,12 @@
   canvas.addEventListener("pointermove", (event) => {
     const point = canvasPoint(event);
     if (interaction.dragging) {
+      if (interaction.dragging.kind === "radius") {
+        const dist = Math.hypot(point.x - CIRCLE.x, point.y - CIRCLE.y);
+        applyOrbitRadius(interaction.dragging.radiusStart + (dist - interaction.dragging.distStart));
+        event.preventDefault();
+        return;
+      }
       const info = handleInfo(interaction.dragging.handle);
       const base = info.base;
       const rawTipX = point.x - interaction.dragging.pointerOffsetX;
