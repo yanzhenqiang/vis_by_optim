@@ -6,8 +6,8 @@
   <meta name="description" content="用优化目标生成初高中物理场景的动态讲义：匀变速、圆周、磁场偏转、摩擦双体、电磁感应。">
   <title>OptiPlay Physics — 运动即优化</title>
   <link rel="stylesheet" href="style.css?v=8">
-  <script src="engine.js?v=12" defer></script>
-  <script src="physics.js?v=27" defer></script>
+  <script src="engine.js?v=13" defer></script>
+  <script src="physics.js?v=28" defer></script>
 </head>
 <body>
   <div class="app-shell">
@@ -57,6 +57,10 @@
             <button class="scene-tab" type="button" role="tab" aria-selected="false" data-scene="field">磁场偏转</button>
             <button class="scene-tab" type="button" role="tab" aria-selected="false" data-scene="friction">摩擦双体</button>
             <button class="scene-tab" type="button" role="tab" aria-selected="false" data-scene="induction">电磁感应</button>
+            <button class="scene-tab" type="button" role="tab" aria-selected="false" data-scene="projectile">斜抛运动</button>
+            <button class="scene-tab" type="button" role="tab" aria-selected="false" data-scene="spring">弹簧振子</button>
+            <button class="scene-tab" type="button" role="tab" aria-selected="false" data-scene="collision">弹性碰撞</button>
+            <button class="scene-tab" type="button" role="tab" aria-selected="false" data-scene="helix">螺旋运动 3D</button>
             <button class="scene-tab" type="button" role="tab" aria-selected="false" data-scene="tower">物理塔防</button>
           </div>
           <p class="section-copy" id="sceneCopy"></p>
@@ -106,6 +110,14 @@
             <span><strong>开关 S 闭合</strong><small>闭合时电容被短路</small></span>
             <input id="switchInput" type="checkbox" checked>
             <i aria-hidden="true"></i>
+          </label>
+          <label class="range-control" for="springKInput">
+            <span>劲度系数 k <output id="springKValue">1.20</output></span>
+            <input id="springKInput" type="range" min="0.4" max="3" step="0.1" value="1.2">
+          </label>
+          <label class="range-control" for="massRatioInput">
+            <span>碰撞质量比 m₂/m₁ <output id="massRatioValue">1.50</output></span>
+            <input id="massRatioInput" type="range" min="0.5" max="3" step="0.25" value="1.5">
           </label>
           <label class="toggle-control" for="vectorsInput">
             <span><strong>显示矢量</strong><small>速度、加速度与向心方向</small></span>

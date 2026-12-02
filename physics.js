@@ -1,7 +1,10 @@
 (() => {
   "use strict";
 
-  const { AccelSolver, OrbitSolver, LorentzSolver, FrictionSolver, InductionSolver, solveScene } = window.OptiEngine;
+  const {
+    AccelSolver, OrbitSolver, LorentzSolver, FrictionSolver, InductionSolver,
+    ProjectileSolver, SpringSolver, CollisionSolver, HelixSolver, solveScene,
+  } = window.OptiEngine;
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
   const WIDTH = 960;
@@ -34,6 +37,10 @@
     force: document.getElementById("forceInput"),
     forceValue: document.getElementById("forceValue"),
     switchInput: document.getElementById("switchInput"),
+    springK: document.getElementById("springKInput"),
+    springKValue: document.getElementById("springKValue"),
+    massRatio: document.getElementById("massRatioInput"),
+    massRatioValue: document.getElementById("massRatioValue"),
     vectors: document.getElementById("vectorsInput"),
     labels: document.getElementById("labelsInput"),
     graph: document.getElementById("graphInput"),
@@ -96,6 +103,26 @@
     }
     return { ...TD.path[TD.path.length - 1] };
   }
+
+  const PROJECTILE = {
+    originX: 100, groundY: 520, pxPerMeter: 60,
+    speed: 9, angle: 55 * Math.PI / 180, gravity: 9.8,
+  };
+
+  const SPRING = {
+    wallX: 120, groundY: 430, equilibrium: 4.2, amplitude: 1.4,
+    mass: 1, pxPerMeter: 68,
+  };
+
+  const COLLISION = {
+    originX: 96, groundY: 430, mass1: 1, v1: 3.2, v2: 0,
+    start1: 1.2, start2: 5.2, bodyW: 0.7, pxPerMeter: 68,
+  };
+
+  const HELIX = {
+    center: { x: 480, y: 320 }, axisHalf: 170,
+    speed: 150, pitchAngle: 62 * Math.PI / 180,
+  };
 
   const FONT_SMALL = "9px ui-monospace, SFMono-Regular, Consolas, monospace";
   const FONT_TAG = "10px ui-monospace, SFMono-Regular, Consolas, monospace";
@@ -166,6 +193,58 @@
         ["安培力", "FA", "N"], ["终端速度", "v0", "m/s"], ["外力功率", "PF", "W"], ["电阻功率", "PR", "W"],
       ],
     },
+    projectile: {
+      title: "斜抛运动",
+      caption: "PROJECTILE MOTION",
+      copy: "小球以 v₀ 斜向上抛出。求解器只知道两条：水平方向加速度为零，竖直方向加速度恒为 g 向下。抛物线、射程、最高点，全都是这两条目标的优化结果。✦ 提示：开启“显示矢量”后拖拽蓝色速度箭头的手柄，可改变初速度的大小与方向。",
+      formula: "Σₖ w₁‖(vₖ₊₁ₓ − vₖₓ)/Δt‖²<br>+ w₂‖(vₖ₊₁_y − vₖ_y)/Δt + g‖²",
+      keys: [["motion", "水平匀速"], ["constraint", "竖直匀加速"], ["plan", "抛物线"]],
+      energies: [["gravity", "加速度目标"]],
+      energyScale: 10,
+      readouts: [
+        ["时间", "t", "s"], ["水平位移", "x", "m"], ["高度", "y", "m"],
+        ["水平速度", "vx", "m/s"], ["竖直速度", "vy", "m/s"], ["速率", "v", "m/s"],
+      ],
+    },
+    spring: {
+      title: "弹簧振子 · 简谐振动",
+      caption: "SIMPLE HARMONIC MOTION",
+      copy: "振子拴在弹簧上，拉开后松手。求解器只知道：加速度总与位移成正比、方向相反（a = −(k/m)x），而位移又由速度积分而来。正弦曲线从未出现，它只是这条回复力目标的解。",
+      formula: "Σₖ w₁‖(vₖ₊₁ − vₖ)/Δt<br>+ (k/m)·xₖ‖²，xₖ = ∫v dt",
+      keys: [["motion", "回复力"], ["constraint", "位移反馈"], ["plan", "正弦曲线"]],
+      energies: [["spring", "回复力残差"]],
+      energyScale: 10,
+      readouts: [
+        ["时间", "t", "s"], ["位移", "x", "m"], ["速度", "v", "m/s"],
+        ["加速度", "a", "m/s²"], ["周期", "T", "s"], ["角频率", "ω", "rad/s"],
+      ],
+    },
+    collision: {
+      title: "弹性碰撞 · 动量与动能",
+      caption: "ELASTIC COLLISION",
+      copy: "光滑轨道上，滑块 1 以 v₁ 撞向静止的滑块 2。没有任何碰撞分支：求解器只知道接触处有排斥力，且力总是成对反向。盯住右侧测量值——动量 P 与动能 K 全程不变，但它们是接触力的涌现结果，不是输入目标。",
+      formula: "Σₖ ‖m₁a₁ + F_c‖² + ‖m₂a₂ − F_c‖²<br>F_c = k·max(0, 重叠量)，成对反向",
+      keys: [["motion", "接触排斥"], ["constraint", "成对反向"], ["behavior", "守恒涌现"]],
+      energies: [["body1", "滑块1受力残差"], ["body2", "滑块2受力残差"]],
+      energyScale: 10,
+      readouts: [
+        ["时间", "t", "s"], ["滑块1速度", "v1", "m/s"], ["滑块2速度", "v2", "m/s"],
+        ["总动量", "P", "kg·m/s"], ["总动能", "K", "J"], ["质量比", "mr", "m₂/m₁"],
+      ],
+    },
+    helix: {
+      title: "螺旋运动 · 3D 磁场",
+      caption: "HELICAL MOTION IN 3D",
+      copy: "带电粒子的初速度有沿磁场方向的分量：垂直分量绕 B 旋转，平行分量不受力——两个分量叠加出螺旋线。这是磁场偏转场景的三维版本，用同一个“速度绕轴旋转”目标解出。✦ 拖动画布可旋转视角，B 与电荷符号用右侧面板调节。",
+      formula: "Σₖ w₁‖vₖ₊₁ − R(B̂, Δθ)·vₖ‖²<br>+ w₂(‖vₖ‖ − v₀)²",
+      keys: [["constraint", "绕轴旋转"], ["behavior", "速率不变"], ["plan", "螺旋线"]],
+      energies: [["rotate", "速度旋转"], ["speed", "速率不变"]],
+      energyScale: 1,
+      readouts: [
+        ["时间", "t", "s"], ["速率", "v", "m/s"], ["平行分量", "vp", "m/s"],
+        ["垂直分量", "vt", "m/s"], ["半径", "r", "m"], ["周期", "T", "s"], ["圈数", "n", "圈"],
+      ],
+    },
     tower: {
       title: "物理塔防 · 抛体拦截",
       caption: "PHYSICS TOWER DEFENSE",
@@ -186,6 +265,10 @@
   const lorentzSolver = new LorentzSolver({ horizon: 12, timeStep: 0.05 });
   const frictionSolver = new FrictionSolver({ horizon: 8, timeStep: 0.05 });
   const inductionSolver = new InductionSolver({ horizon: 10, timeStep: 0.05 });
+  const projectileSolver = new ProjectileSolver({ horizon: 14, timeStep: 0.05 });
+  const springSolver = new SpringSolver({ horizon: 16, timeStep: 0.05 });
+  const collisionSolver = new CollisionSolver({ horizon: 16, timeStep: 0.05 });
+  const helixSolver = new HelixSolver({ horizon: 14, timeStep: 0.05 });
 
   let scene = "accel";
   let accelState = null;
@@ -194,10 +277,19 @@
   let frictionState = null;
   let inductionState = null;
   let towerState = null;
+  let projectileState = null;
+  let springState = null;
+  let collisionState = null;
+  let helixState = null;
   let warmAccel = null;
   let warmOrbit = null;
   let warmField = null;
   let warmInduction = null;
+  let warmProjectile = null;
+  let warmSpring = null;
+  let warmCollision = null;
+  let warmHelix = null;
+  const helixCamera = { yaw: -0.65, pitch: 0.5, auto: true };
   let solution = null;
   let running = true;
   let solveMs = 0;
@@ -249,7 +341,16 @@
     if (scene === "accel") return 14;
     if (scene === "friction") return 4;
     if (scene === "induction") return 6;
+    if (scene === "projectile") return 10;
+    if (scene === "spring") return 2;
+    if (scene === "collision") return 4;
     return 3;
+  };
+  const graphBipolar = () => scene === "projectile" || scene === "spring" || scene === "collision";
+  const graphTitle = () => {
+    if (scene === "projectile") return "vy–t";
+    if (scene === "spring") return "x–t";
+    return "v–t";
   };
   const chargeSign = () => (ui.charge.checked ? 1 : -1);
   const fieldStrength = () => Number(ui.field.value || 1);
@@ -307,6 +408,9 @@
   }
   const graphX = (t) => GRAPH.x + (t / GRAPH.tMax) * GRAPH.w;
   const graphY = (v) => GRAPH.y + GRAPH.h - (v / graphValueMax()) * GRAPH.h;
+  // 双极性场景的映射：零线在图框中线，负值向下
+  const graphYS = (v) => GRAPH.y + GRAPH.h / 2 - (v / graphValueMax()) * (GRAPH.h / 2);
+  const graphYOf = (v) => (graphBipolar() ? graphYS(v) : graphY(v));
   const labelWidth = (text) => Math.max(38, text.length * 6 + 14);
 
   function createTowerState() {
@@ -343,6 +447,82 @@
     }
     if (!best || best.err > 3) return null;
     return { vx: best.vx, vy: best.vy };
+  }
+
+  const projectileX = (meters) => PROJECTILE.originX + meters * PROJECTILE.pxPerMeter;
+  const projectileY = (meters) => PROJECTILE.groundY - meters * PROJECTILE.pxPerMeter;
+  const springX = (meters) => SPRING.wallX + (SPRING.equilibrium + meters) * SPRING.pxPerMeter;
+  const collisionX = (meters) => COLLISION.originX + meters * COLLISION.pxPerMeter;
+
+  function createProjectileState() {
+    return {
+      t: 0,
+      x: 0,
+      y: 0,
+      vx: PROJECTILE.speed * Math.cos(PROJECTILE.angle),
+      vy: PROJECTILE.speed * Math.sin(PROJECTILE.angle),
+      history: [],
+      trail: [],
+      lastSample: -1,
+    };
+  }
+
+  function createSpringState() {
+    return {
+      t: 0,
+      x: SPRING.amplitude,
+      v: 0,
+      a: 0,
+      history: [],
+      lastSample: -1,
+    };
+  }
+
+  function createCollisionState() {
+    return {
+      t: 0,
+      x1: COLLISION.start1,
+      x2: COLLISION.start2,
+      v1: COLLISION.v1,
+      v2: COLLISION.v2,
+      history1: [],
+      history2: [],
+      lastSample: -1,
+    };
+  }
+
+  // 3D world: helix axis along +z (up on screen), B parallel to it.
+  function createHelixState() {
+    const omega = chargeSign() * OMEGA_BASE * fieldStrength();
+    const vPerp = HELIX.speed * Math.sin(HELIX.pitchAngle);
+    const vPara = HELIX.speed * Math.cos(HELIX.pitchAngle);
+    // 初始位置在 +x 轴上；正 omega 旋转 x→y，切向为 +y，负号反之
+    return {
+      t: 0,
+      position: { x: vPerp / (Math.abs(omega) || OMEGA_BASE), y: 0, z: -HELIX.axisHalf },
+      velocity: { x: 0, y: vPerp * Math.sign(omega || 1), z: vPara },
+      speed: HELIX.speed,
+      turns: 0,
+      trail: [],
+    };
+  }
+
+  // Hand-rolled perspective projection; the camera orbits the z axis.
+  function project3D(point) {
+    const cy = Math.cos(helixCamera.yaw);
+    const sy = Math.sin(helixCamera.yaw);
+    const x1 = point.x * cy - point.y * sy;
+    const y1 = point.x * sy + point.y * cy;
+    const cp = Math.cos(helixCamera.pitch);
+    const sp = Math.sin(helixCamera.pitch);
+    const y2 = y1 * cp - point.z * sp;
+    const z2 = y1 * sp + point.z * cp;
+    const scale = 900 / (900 + y2);
+    return {
+      x: HELIX.center.x + x1 * scale,
+      y: HELIX.center.y - z2 * scale,
+      s: scale,
+    };
   }
 
   function stepTower(dt) {
@@ -458,10 +638,18 @@
     frictionState = createFrictionState();
     inductionState = createInductionState();
     towerState = createTowerState();
+    projectileState = createProjectileState();
+    springState = createSpringState();
+    collisionState = createCollisionState();
+    helixState = createHelixState();
     warmAccel = null;
     warmOrbit = null;
     warmField = null;
     warmInduction = null;
+    warmProjectile = null;
+    warmSpring = null;
+    warmCollision = null;
+    warmHelix = null;
     interaction.dragging = null;
     interaction.hover = null;
     solution = null;
@@ -739,6 +927,164 @@
     if (inductionState.x >= INDUCTION.maxX) {
       inductionState = createInductionState();
       warmInduction = null;
+      solution = null;
+      dynamicWarm = null;
+    }
+  }
+
+  function stepProjectile(dt) {
+    const start = performance.now();
+    const solved = projectileSolver.solve(
+      {
+        position: { x: projectileState.x, y: projectileState.y },
+        velocity: { x: projectileState.vx, y: projectileState.vy },
+      },
+      { gravity: PROJECTILE.gravity },
+      warmProjectile,
+    );
+    solveMs = solveMs * 0.9 + (performance.now() - start) * 0.1;
+    solution = solved;
+    warmProjectile = solved.x;
+
+    const ax = (solved.x[0] - projectileState.vx) / 0.05;
+    const ay = (solved.x[1] - projectileState.vy) / 0.05;
+    const nextVx = projectileState.vx + ax * dt;
+    const nextVy = projectileState.vy + ay * dt;
+    projectileState.x += 0.5 * (projectileState.vx + nextVx) * dt;
+    projectileState.y += 0.5 * (projectileState.vy + nextVy) * dt;
+    projectileState.vx = nextVx;
+    projectileState.vy = nextVy;
+    projectileState.t += dt;
+
+    record(projectileState, projectileState.vy);
+    projectileState.trail.push({ x: projectileState.x, y: projectileState.y });
+    if (projectileState.trail.length > 260) projectileState.trail.shift();
+    if (projectileState.y <= 0 && projectileState.t > 0.2) {
+      // 落地：用当前面板上的初速度设置重新抛出
+      const fresh = createProjectileState();
+      fresh.history = projectileState.history.slice(-80);
+      fresh.lastSample = projectileState.lastSample;
+      projectileState = fresh;
+      warmProjectile = null;
+      solution = null;
+      dynamicWarm = null;
+    }
+  }
+
+  function stepSpring(dt) {
+    const start = performance.now();
+    const solved = springSolver.solve(
+      { x: springState.x, v: springState.v },
+      { stiffness: Number(ui.springK.value || 1.2), mass: SPRING.mass },
+      warmSpring,
+    );
+    solveMs = solveMs * 0.9 + (performance.now() - start) * 0.1;
+    solution = solved;
+    warmSpring = solved.x;
+
+    const implied = (solved.x[0] - springState.v) / 0.05;
+    const nextV = clamp(springState.v + implied * dt, -60, 60);
+    springState.x += 0.5 * (springState.v + nextV) * dt;
+    springState.v = nextV;
+    springState.a = springState.a * 0.9 + implied * 0.1;
+    springState.t += dt;
+
+    record(springState, springState.x);
+  }
+
+  function stepCollision(dt) {
+    const mass2 = COLLISION.mass1 * Number(ui.massRatio.value || 1.5);
+    // 接触瞬态很快：每个渲染帧拆 4 个子步，子步间重新求解接触力，
+    // 用辛欧拉（先速度后位置）保证碰撞前后动能稳定
+    const substeps = 4;
+    const sub = dt / substeps;
+    for (let s = 0; s < substeps; s += 1) {
+      const start = performance.now();
+      const solved = collisionSolver.solve(
+        {
+          x1: collisionState.x1, x2: collisionState.x2,
+          v1: collisionState.v1, v2: collisionState.v2,
+        },
+        { mass1: COLLISION.mass1, mass2, minGap: COLLISION.bodyW },
+        warmCollision,
+      );
+      solveMs = solveMs * 0.9 + (performance.now() - start) * 0.1;
+      solution = solved;
+      warmCollision = solved.x;
+
+      const a1 = (solved.x[0] - collisionState.v1) / 0.05;
+      const a2 = (solved.x[1] - collisionState.v2) / 0.05;
+      collisionState.v1 = clamp(collisionState.v1 + a1 * sub, -40, 40);
+      collisionState.v2 = clamp(collisionState.v2 + a2 * sub, -40, 40);
+      collisionState.x1 += collisionState.v1 * sub;
+      collisionState.x2 += collisionState.v2 * sub;
+    }
+    collisionState.t += dt;
+
+    if (collisionState.t - collisionState.lastSample >= 0.04) {
+      collisionState.lastSample = collisionState.t;
+      collisionState.history1.push({ t: collisionState.t, v: collisionState.v1 });
+      collisionState.history2.push({ t: collisionState.t, v: collisionState.v2 });
+      if (collisionState.history1.length > 900) {
+        collisionState.history1.shift();
+        collisionState.history2.shift();
+      }
+    }
+
+    const far1 = collisionX(collisionState.x1) < 20 || collisionX(collisionState.x1) > WIDTH - 20;
+    const far2 = collisionX(collisionState.x2) < 20 || collisionX(collisionState.x2) > WIDTH - 20;
+    if (collisionState.t > 14 || (collisionState.t > 2 && far1 && far2)) {
+      collisionState = createCollisionState();
+      warmCollision = null;
+      solution = null;
+      dynamicWarm = null;
+    }
+  }
+
+  function stepHelix(dt) {
+    const omega = chargeSign() * OMEGA_BASE * fieldStrength();
+    const start = performance.now();
+    const solved = helixSolver.solve(
+      { position: helixState.position, velocity: helixState.velocity },
+      { omega },
+      warmHelix,
+    );
+    solveMs = solveMs * 0.9 + (performance.now() - start) * 0.1;
+    solution = solved;
+    warmHelix = solved.x;
+
+    // 取解出的第一步旋转，作用到当前速度上（与 2D 偏转场景同一套路）
+    const sx = solved.x[0];
+    const sy = solved.x[1];
+    const sz = solved.x[2];
+    const v = helixState.velocity;
+    const cross = v.x * sy - v.y * sx;
+    const dot = v.x * sx + v.y * sy;
+    const stepAngle = Math.atan2(cross, dot);
+    const impliedOmega = stepAngle / helixSolver.timeStep;
+    const turn = impliedOmega * dt;
+    const turnCos = Math.cos(turn);
+    const turnSin = Math.sin(turn);
+    const next = {
+      x: turnCos * v.x - turnSin * v.y,
+      y: turnSin * v.x + turnCos * v.y,
+      z: v.z + (sz - v.z) / helixSolver.timeStep * dt,
+    };
+    helixState.position.x += 0.5 * (v.x + next.x) * dt;
+    helixState.position.y += 0.5 * (v.y + next.y) * dt;
+    helixState.position.z += 0.5 * (v.z + next.z) * dt;
+    helixState.velocity = next;
+    helixState.t += dt;
+    helixState.turns += Math.abs(turn) / (Math.PI * 2);
+
+    helixState.trail.push({ ...helixState.position });
+    if (helixState.trail.length > 460) helixState.trail.shift();
+
+    if (helixCamera.auto && !interaction.dragging) helixCamera.yaw += 0.1 * dt;
+
+    if (helixState.position.z > HELIX.axisHalf + 30) {
+      helixState = createHelixState();
+      warmHelix = null;
       solution = null;
       dynamicWarm = null;
     }
@@ -1134,6 +1480,119 @@
     return elements;
   }
 
+  function buildStaticProjectile() {
+    const elements = [];
+    elements.push({
+      id: "proj-ground", kind: "line",
+      points: [{ x: 60, y: PROJECTILE.groundY }, { x: 920, y: PROJECTILE.groundY }],
+      color: "#3a4854", lineWidth: 2,
+    });
+    elements.push({
+      id: "proj-hatch", kind: "line",
+      points: [{ x: 60, y: PROJECTILE.groundY + 8 }, { x: 920, y: PROJECTILE.groundY + 8 }],
+      color: "rgba(126,153,169,.18)", lineWidth: 1, dash: [10, 10],
+    });
+    elements.push({
+      id: "proj-origin", kind: "cross", x: PROJECTILE.originX, y: PROJECTILE.groundY, size: 6,
+      color: "rgba(150,170,184,.5)", lineWidth: 1,
+    });
+    for (let meters = 0; meters <= 12; meters += 2) {
+      const x = projectileX(meters);
+      if (x > 920) break;
+      elements.push({
+        id: `proj-tick-${meters}`, kind: "tick", x, y: PROJECTILE.groundY, height: 7,
+        color: "rgba(150,170,184,.45)", lineWidth: 1,
+      });
+      elements.push(mkText(`proj-tick-label-${meters}`, String(meters), x, PROJECTILE.groundY + 20, "#7f8d9b", {
+        weight: 40, w: 18, h: 14,
+      }));
+    }
+    elements.push(mkText("proj-axis-x", "x / m", 900, PROJECTILE.groundY + 34, "#7f8d9b", {
+      weight: 40, w: 40,
+    }));
+    elements.push(mkText("proj-axis-y", "y", PROJECTILE.originX - 26, PROJECTILE.groundY - 130, "#7f8d9b", {
+      weight: 40, w: 14,
+    }));
+    elements.push({
+      id: "proj-axis-y-line", kind: "line",
+      points: [
+        { x: PROJECTILE.originX, y: PROJECTILE.groundY },
+        { x: PROJECTILE.originX, y: PROJECTILE.groundY - 124 },
+      ],
+      color: "rgba(126,153,169,.35)", lineWidth: 1, dash: [3, 5],
+    });
+    return elements;
+  }
+
+  function buildStaticSpring() {
+    const elements = [];
+    elements.push({
+      id: "spring-ground", kind: "line",
+      points: [{ x: 80, y: SPRING.groundY }, { x: 900, y: SPRING.groundY }],
+      color: "#3a4854", lineWidth: 2,
+    });
+    // 墙面与斜纹
+    elements.push({
+      id: "spring-wall", kind: "rect",
+      x: SPRING.wallX - 26, y: SPRING.groundY - 130, w: 12, h: 130,
+      fill: "rgba(126,153,169,.16)", stroke: "rgba(126,153,169,.4)", lineWidth: 1,
+    });
+    for (let i = 0; i < 7; i += 1) {
+      const y = SPRING.groundY - 124 + i * 18;
+      elements.push({
+        id: `wall-hatch-${i}`, kind: "line",
+        points: [{ x: SPRING.wallX - 26, y }, { x: SPRING.wallX - 36, y: y - 10 }],
+        color: "rgba(126,153,169,.3)", lineWidth: 1,
+      });
+    }
+    // 平衡位置刻度
+    const eqX = springX(0);
+    elements.push({
+      id: "spring-eq", kind: "line",
+      points: [{ x: eqX, y: SPRING.groundY - 52 }, { x: eqX, y: SPRING.groundY + 2 }],
+      color: "rgba(243,201,105,.4)", lineWidth: 1, dash: [4, 6],
+    });
+    elements.push(mkText("spring-eq-label", "平衡位置 x = 0", eqX, SPRING.groundY + 22, "#f3c969", {
+      weight: 40, w: 96, h: 14,
+    }));
+    elements.push(mkText("spring-k-label", "k 用右侧滑杆调节", 760, SPRING.groundY + 22, "#7f8d9b", {
+      weight: 40, w: 116, h: 14,
+    }));
+    return elements;
+  }
+
+  function buildStaticCollision() {
+    const elements = [];
+    elements.push({
+      id: "col-ground", kind: "line",
+      points: [{ x: 80, y: COLLISION.groundY }, { x: 900, y: COLLISION.groundY }],
+      color: "#3a4854", lineWidth: 2,
+    });
+    elements.push({
+      id: "col-hatch", kind: "line",
+      points: [{ x: 80, y: COLLISION.groundY + 8 }, { x: 900, y: COLLISION.groundY + 8 }],
+      color: "rgba(126,153,169,.18)", lineWidth: 1, dash: [10, 10],
+    });
+    elements.push(mkText("col-ground-label", "光滑轨道 · μ = 0", 165, COLLISION.groundY + 30, "#7f8d9b", {
+      weight: 40, w: 110, h: 14,
+    }));
+    elements.push(mkText("col-m1-tag", "m₁", collisionX(COLLISION.start1), COLLISION.groundY - 74, "#63e6d4", {
+      weight: 40, w: 22, h: 14,
+    }));
+    elements.push(mkText("col-m2-tag", "m₂", collisionX(COLLISION.start2), COLLISION.groundY - 74, "#f3c969", {
+      weight: 40, w: 22, h: 14,
+    }));
+    return elements;
+  }
+
+  function buildStaticHelix() {
+    return [
+      mkText("helix-hint", "拖动旋转视角 · B 沿 +z 轴", HELIX.center.x, 566, "#7f8d9b", {
+        weight: 40, w: 190, h: 14,
+      }),
+    ];
+  }
+
   function buildStaticGraph() {
     const box = GRAPH;
     const vMax = graphValueMax();
@@ -1155,6 +1614,16 @@
     ];
 
     let reference = null;
+    if (graphBipolar()) {
+      elements.push({
+        id: "graph-zero-line", kind: "line",
+        points: [
+          { x: box.x, y: box.y + box.h / 2 },
+          { x: box.x + box.w, y: box.y + box.h / 2 },
+        ],
+        color: "rgba(126,153,169,.3)", lineWidth: 1, dash: [3, 5],
+      });
+    }
     if (scene === "accel") {
       reference = [
         { x: graphX(0), y: graphY(ACCEL.v0) },
@@ -1211,18 +1680,24 @@
       });
     }
 
-    elements.push(mkText("graph-title", "v–t", box.x - 16, box.y - 14, "#7f8d9b", {
+    elements.push(mkText("graph-title", graphTitle(), box.x - 16, box.y - 14, "#7f8d9b", {
       weight: 20, w: 24, align: "left", baseline: "alphabetic",
     }));
-    elements.push(mkText("graph-zero", "0", box.x - 10, box.y + box.h + 4, "#7f8d9b", {
-      weight: 20, w: 12, baseline: "alphabetic",
-    }));
+    elements.push(mkText("graph-zero", "0",
+      box.x - 10, graphBipolar() ? box.y + box.h / 2 + 3 : box.y + box.h + 4, "#7f8d9b", {
+        weight: 20, w: 12, baseline: "alphabetic",
+      }));
     elements.push(mkText("graph-tmax", `${box.tMax}s`, box.x + box.w - 12, box.y + box.h + 14, "#7f8d9b", {
       weight: 20, w: 24, baseline: "alphabetic",
     }));
     elements.push(mkText("graph-vmax", String(vMax), box.x - 20, box.y + 4, "#7f8d9b", {
       weight: 20, w: 20, baseline: "alphabetic",
     }));
+    if (graphBipolar()) {
+      elements.push(mkText("graph-vmin", `−${vMax}`, box.x - 20, box.y + box.h + 4, "#7f8d9b", {
+        weight: 20, w: 20, baseline: "alphabetic",
+      }));
+    }
     return elements;
   }
 
@@ -1710,8 +2185,353 @@
     return elements;
   }
 
+  function buildDynamicProjectile(avoidBase) {
+    const elements = [];
+    const bx = projectileX(projectileState.x);
+    const by = projectileY(projectileState.y);
+    const ballBox = { x: bx, y: by, hw: 11, hh: 11 };
+    const avoid = [ballBox, ...avoidBase];
+
+    if (projectileState.trail.length > 1) {
+      elements.push({
+        id: "proj-trail", kind: "polyline",
+        points: projectileState.trail.map((p) => ({ x: projectileX(p.x), y: projectileY(p.y) })),
+        color: "rgba(99,230,212,.5)", lineWidth: 1.8,
+      });
+    }
+    if (solution && solution.trajectory) {
+      elements.push({
+        id: "proj-future", kind: "polyline",
+        points: solution.trajectory
+          .filter((p) => p.y >= -0.05)
+          .map((p) => ({ x: projectileX(p.x), y: projectileY(p.y) })),
+        color: "rgba(99,230,212,.35)", lineWidth: 1.4, dash: [5, 6],
+      });
+    }
+
+    // 发射初速度 v0 箭头（可拖拽手柄改变大小与方向）
+    if (ui.vectors.checked) {
+      const v0Len = PROJECTILE.speed * 9;
+      const tipX = PROJECTILE.originX + Math.cos(PROJECTILE.angle) * v0Len;
+      const tipY = PROJECTILE.groundY - Math.sin(PROJECTILE.angle) * v0Len;
+      elements.push(arrowElement("proj-v0", { x: PROJECTILE.originX, y: PROJECTILE.groundY }, tipX, tipY, "#f3c969", 2));
+      const active = interaction.dragging?.handle === "projectile-launch";
+      const hover = interaction.hover === "projectile-launch";
+      elements.push({
+        id: "proj-v0-handle", kind: "circle",
+        x: tipX, y: tipY, radius: active ? 9 : hover ? 8 : 6,
+        fill: active ? "rgba(243,201,105,.9)" : "rgba(243,201,105,.22)",
+        stroke: "#f3c969", lineWidth: 1.6,
+      });
+      const v0Tag = tagAnchor(tipX + 12, tipY - 8);
+      elements.push(mkText("tag-v0", "v₀", v0Tag.x, v0Tag.y, "#f3c969", {
+        weight: 10, w: 16, h: 12, font: FONT_TAG, collide: false,
+      }));
+    }
+
+    elements.push({ id: "proj-ball", kind: "node", variant: "ball", x: bx, y: by });
+
+    if (ui.vectors.checked && projectileState.t > 0.05) {
+      const vScale = 9;
+      const vArrow = arrowElement("vec-v", { x: bx, y: by },
+        bx + projectileState.vx * vScale, by - projectileState.vy * vScale, "#63e6d4");
+      elements.push(vArrow);
+      elements.push({
+        id: "vec-vx", kind: "line",
+        points: [{ x: bx, y: by }, { x: bx + projectileState.vx * vScale, y: by }],
+        color: "rgba(126,166,255,.55)", lineWidth: 1.4, dash: [3, 3],
+      });
+      elements.push({
+        id: "vec-vy", kind: "line",
+        points: [{ x: bx + projectileState.vx * vScale, y: by },
+          { x: bx + projectileState.vx * vScale, y: by - projectileState.vy * vScale }],
+        color: "rgba(255,120,109,.55)", lineWidth: 1.4, dash: [3, 3],
+      });
+      const vTag = tagAnchor(vArrow.x + 10, vArrow.y - 6);
+      elements.push(mkText("tag-pv", "v", vTag.x, vTag.y, "#63e6d4", {
+        weight: 10, w: 12, h: 12, font: FONT_TAG, collide: false,
+      }));
+    }
+
+    if (ui.labels.checked) {
+      const vText = `v = ${Math.hypot(projectileState.vx, projectileState.vy).toFixed(2)} m/s`;
+      const vyText = `v_y = ${projectileState.vy.toFixed(2)} m/s`;
+      const hText = `h = ${projectileState.y.toFixed(2)} m`;
+      elements.push(mkText("label-pv", vText, bx + 40, by - 40, "#63e6d4", {
+        weight: 0.12, w: labelWidth(vText), h: 18, boxed: true, avoid,
+      }));
+      elements.push(mkText("label-pvy", vyText, bx + 44, by + 40, "#ff786d", {
+        weight: 0.12, w: labelWidth(vyText), h: 18, boxed: true, avoid,
+      }));
+      elements.push(mkText("label-ph", hText, bx - 30, by - 60, "#b8c6d1", {
+        weight: 0.12, w: labelWidth(hText), h: 18, boxed: true, avoid,
+      }));
+    }
+    return elements;
+  }
+
+  function buildDynamicSpring(avoidBase) {
+    const elements = [];
+    const bx = springX(springState.x);
+    const by = SPRING.groundY - 22;
+    const ballBox = { x: bx, y: by, hw: 16, hh: 16 };
+    const avoid = [ballBox, ...avoidBase];
+
+    // 弹簧：从墙面到振子的锯齿线，圈数固定、长度随位置拉伸
+    const coil = [{ x: SPRING.wallX - 14, y: by }];
+    const coils = 9;
+    const endX = bx - 16;
+    const span = endX - (SPRING.wallX - 14);
+    for (let i = 1; i < coils; i += 1) {
+      coil.push({
+        x: SPRING.wallX - 14 + (span * i) / coils,
+        y: by + (i % 2 === 0 ? -11 : 11),
+      });
+    }
+    coil.push({ x: endX, y: by });
+    elements.push({
+      id: "spring-coil", kind: "polyline", points: coil,
+      color: "#7ea6ff", lineWidth: 1.8,
+    });
+
+    // 未来位置：轨迹铺在轨道下方的参考线上
+    if (solution && solution.trajectory) {
+      elements.push({
+        id: "spring-future", kind: "polyline",
+        points: solution.trajectory.map((p) => ({
+          x: springX(clamp(p.x, -2.2, 2.2)), y: SPRING.groundY + 46,
+        })),
+        color: "rgba(99,230,212,.3)", lineWidth: 1.4, dash: [4, 5],
+      });
+    }
+
+    elements.push({ id: "spring-ball", kind: "node", variant: "car", x: bx, y: by });
+
+    if (ui.vectors.checked) {
+      const vLength = clamp(springState.v * 26, -120, 120);
+      const aLength = clamp(-springState.a * 14, -70, 70);
+      if (Math.abs(vLength) > 4) {
+        elements.push(arrowElement("vec-sv", { x: bx, y: by - 32 }, bx + vLength, by - 32, "#63e6d4"));
+        const vTag = tagAnchor(bx + vLength + Math.sign(vLength) * 12, by - 32);
+        elements.push(mkText("tag-sv", "v", vTag.x, vTag.y, "#63e6d4", {
+          weight: 10, w: 12, h: 12, font: FONT_TAG, collide: false,
+        }));
+      }
+      if (Math.abs(aLength) > 4) {
+        elements.push(arrowElement("vec-sa", { x: bx, y: by + 34 }, bx + aLength, by + 34, "#ff786d"));
+        const aTag = tagAnchor(bx + aLength + Math.sign(aLength) * 12, by + 34);
+        elements.push(mkText("tag-sa", "a", aTag.x, aTag.y, "#ff786d", {
+          weight: 10, w: 12, h: 12, font: FONT_TAG, collide: false,
+        }));
+      }
+    }
+
+    if (ui.labels.checked) {
+      const xText = `x = ${springState.x.toFixed(2)} m`;
+      const vText = `v = ${springState.v.toFixed(2)} m/s`;
+      const omega = Math.sqrt(Number(ui.springK.value || 1.2) / SPRING.mass);
+      const tText = `T = ${(2 * Math.PI / omega).toFixed(2)} s`;
+      elements.push(mkText("label-sx", xText, bx + 30, by - 62, "#63e6d4", {
+        weight: 0.12, w: labelWidth(xText), h: 18, boxed: true, avoid,
+      }));
+      elements.push(mkText("label-sv", vText, bx + 30, by + 62, "#ff786d", {
+        weight: 0.12, w: labelWidth(vText), h: 18, boxed: true, avoid,
+      }));
+      elements.push(mkText("label-st", tText, bx - 20, by - 88, "#f3c969", {
+        weight: 0.12, w: labelWidth(tText), h: 18, boxed: true, avoid,
+      }));
+    }
+    return elements;
+  }
+
+  function buildDynamicCollision(avoidBase) {
+    const elements = [];
+    const ratio = Number(ui.massRatio.value || 1.5);
+    const y1 = COLLISION.groundY - 17;
+    const halfW = COLLISION.bodyW * COLLISION.pxPerMeter / 2;
+    const x1 = collisionX(collisionState.x1);
+    const x2 = collisionX(collisionState.x2);
+    const box1 = { x: x1, y: y1, hw: halfW, hh: 18 };
+    const box2 = { x: x2, y: y1, hw: halfW, hh: 18 };
+    const avoid = [box1, box2, ...avoidBase];
+
+    if (solution && solution.path1 && solution.path2) {
+      elements.push({
+        id: "col-future-1", kind: "polyline",
+        points: solution.path1.map((p) => ({ x: collisionX(p.x), y: COLLISION.groundY + 34 })),
+        color: "rgba(99,230,212,.3)", lineWidth: 1.4, dash: [4, 5],
+      });
+      elements.push({
+        id: "col-future-2", kind: "polyline",
+        points: solution.path2.map((p) => ({ x: collisionX(p.x), y: COLLISION.groundY + 44 })),
+        color: "rgba(243,201,105,.3)", lineWidth: 1.4, dash: [4, 5],
+      });
+    }
+
+    // 碰撞瞬间的火花标记
+    if (Math.abs(collisionState.x1 + COLLISION.bodyW - collisionState.x2) < 0.03
+      && collisionState.v1 - collisionState.v2 > 0.4) {
+      elements.push({
+        id: "col-flash", kind: "cross",
+        x: (x1 + x2) / 2, y: y1 - 28, size: 10,
+        color: "#f3c969", lineWidth: 2,
+      });
+    }
+
+    elements.push({
+      id: "col-body-1", kind: "rect",
+      x: x1 - halfW, y: y1 - 18, w: halfW * 2, h: 36,
+      fill: "#63e6d4", stroke: "rgba(99,230,212,.8)", lineWidth: 1,
+    });
+    elements.push({
+      id: "col-body-2", kind: "rect",
+      x: x2 - halfW, y: y1 - 18, w: halfW * 2, h: 36,
+      fill: "#f3c969", stroke: "rgba(243,201,105,.8)", lineWidth: 1,
+    });
+
+    if (ui.vectors.checked) {
+      const v1Len = clamp(collisionState.v1 * 26, -130, 130);
+      const v2Len = clamp(collisionState.v2 * 26, -130, 130);
+      if (Math.abs(v1Len) > 4) {
+        elements.push(arrowElement("vec-c1", { x: x1, y: y1 - 34 }, x1 + v1Len, y1 - 34, "#63e6d4"));
+      }
+      if (Math.abs(v2Len) > 4) {
+        elements.push(arrowElement("vec-c2", { x: x2, y: y1 - 52 }, x2 + v2Len, y1 - 52, "#f3c969"));
+      }
+    }
+
+    if (ui.labels.checked) {
+      const v1Text = `v₁ = ${collisionState.v1.toFixed(2)} m/s`;
+      const v2Text = `v₂ = ${collisionState.v2.toFixed(2)} m/s`;
+      const mass2 = COLLISION.mass1 * ratio;
+      const pText = `P = ${(COLLISION.mass1 * collisionState.v1 + mass2 * collisionState.v2).toFixed(2)}`;
+      const kText = `K = ${(0.5 * COLLISION.mass1 * collisionState.v1 ** 2 + 0.5 * mass2 * collisionState.v2 ** 2).toFixed(2)} J`;
+      elements.push(mkText("label-c1", v1Text, x1, y1 - 66, "#63e6d4", {
+        weight: 0.12, w: labelWidth(v1Text), h: 18, boxed: true, avoid,
+      }));
+      elements.push(mkText("label-c2", v2Text, x2, y1 - 84, "#f3c969", {
+        weight: 0.12, w: labelWidth(v2Text), h: 18, boxed: true, avoid,
+      }));
+      elements.push(mkText("label-cp", pText, 200, 120, "#b8c6d1", {
+        weight: 0.12, w: labelWidth(pText), h: 18, boxed: true, avoid,
+      }));
+      elements.push(mkText("label-ck", kText, 200, 150, "#b8c6d1", {
+        weight: 0.12, w: labelWidth(kText), h: 18, boxed: true, avoid,
+      }));
+    }
+    return elements;
+  }
+
+  function buildDynamicHelix(avoidBase) {
+    const elements = [];
+    const pos = helixState.position;
+    const vel = helixState.velocity;
+    const center = project3D(pos);
+    const particleBox = { x: center.x, y: center.y, hw: 12, hh: 12 };
+    const avoid = [particleBox, ...avoidBase];
+    const omega = Math.abs(chargeSign() * OMEGA_BASE * fieldStrength());
+    const fieldColor = "rgba(126,166,255,.22)";
+
+    // 坐标轴：z 轴（B 方向）与过原点的 x/y 短轴
+    const axisBottom = project3D({ x: 0, y: 0, z: -HELIX.axisHalf - 20 });
+    const axisTop = project3D({ x: 0, y: 0, z: HELIX.axisHalf + 34 });
+    elements.push({
+      id: "helix-axis", kind: "line",
+      points: [axisBottom, axisTop],
+      color: "rgba(126,166,255,.5)", lineWidth: 1.2, dash: [6, 6],
+    });
+    const xAxis = project3D({ x: 150, y: 0, z: -HELIX.axisHalf });
+    const yAxis = project3D({ x: 0, y: 150, z: -HELIX.axisHalf });
+    const origin2d = project3D({ x: 0, y: 0, z: -HELIX.axisHalf });
+    elements.push({ id: "helix-x-axis", kind: "line", points: [origin2d, xAxis], color: "rgba(255,120,109,.35)", lineWidth: 1 });
+    elements.push({ id: "helix-y-axis", kind: "line", points: [origin2d, yAxis], color: "rgba(99,230,212,.3)", lineWidth: 1 });
+    const zTag = tagAnchor(axisTop.x + 10, axisTop.y - 6);
+    elements.push(mkText("helix-z-tag", "z · B", zTag.x, zTag.y, "#7ea6ff", {
+      weight: 10, w: 26, h: 12, font: FONT_TAG, collide: false,
+    }));
+
+    // 匀强磁场线：绕轴六条，各带一支 +z 向箭头
+    for (let i = 0; i < 6; i += 1) {
+      const angle = (Math.PI / 3) * i + Math.PI / 6;
+      const fx = Math.cos(angle) * 118;
+      const fy = Math.sin(angle) * 118;
+      const bottom = project3D({ x: fx, y: fy, z: -HELIX.axisHalf });
+      const top = project3D({ x: fx, y: fy, z: HELIX.axisHalf });
+      elements.push({
+        id: `helix-field-${i}`, kind: "line", points: [bottom, top],
+        color: fieldColor, lineWidth: 1,
+      });
+      const arrowBase = project3D({ x: fx, y: fy, z: 40 });
+      const arrowTip = project3D({ x: fx, y: fy, z: 76 });
+      elements.push(arrowElement(`helix-field-arrow-${i}`, arrowBase, arrowTip.x, arrowTip.y, "rgba(126,166,255,.4)", 1));
+    }
+
+    // 历史轨迹与未来轨迹
+    if (helixState.trail.length > 1) {
+      elements.push({
+        id: "helix-trail", kind: "polyline",
+        points: helixState.trail.map((p) => project3D(p)),
+        color: "rgba(99,230,212,.55)", lineWidth: 2,
+      });
+    }
+    if (solution && solution.trajectory) {
+      elements.push({
+        id: "helix-future", kind: "polyline",
+        points: solution.trajectory.map((p) => project3D(p)),
+        color: "rgba(99,230,212,.3)", lineWidth: 1.4, dash: [5, 6],
+      });
+    }
+
+    // 半径参考线：轴上同高点 → 粒子
+    const onAxis = project3D({ x: 0, y: 0, z: pos.z });
+    elements.push({
+      id: "helix-radius", kind: "line", points: [onAxis, center],
+      color: "rgba(243,201,105,.5)", lineWidth: 1.2,
+    });
+
+    // 速度矢量（3D → 投影）
+    if (ui.vectors.checked) {
+      const tip3d = project3D({
+        x: pos.x + vel.x * 0.42, y: pos.y + vel.y * 0.42, z: pos.z + vel.z * 0.42,
+      });
+      elements.push(arrowElement("helix-vec-v", center, tip3d.x, tip3d.y, "#63e6d4"));
+      const paraTip = project3D({ x: pos.x, y: pos.y, z: pos.z + vel.z * 0.42 });
+      elements.push(arrowElement("helix-vec-vp", center, paraTip.x, paraTip.y, "#f3c969", 1.4));
+      const vTag = tagAnchor(tip3d.x + 10, tip3d.y - 8);
+      elements.push(mkText("tag-hv", "v", vTag.x, vTag.y, "#63e6d4", {
+        weight: 10, w: 12, h: 12, font: FONT_TAG, collide: false,
+      }));
+      const vpTag = tagAnchor(paraTip.x + 10, paraTip.y - 8);
+      elements.push(mkText("tag-hvp", "v∥", vpTag.x, vpTag.y, "#f3c969", {
+        weight: 10, w: 16, h: 12, font: FONT_TAG, collide: false,
+      }));
+    }
+
+    elements.push({
+      id: "helix-particle", kind: "node", variant: "charge",
+      x: center.x, y: center.y, sign: chargeSign(),
+    });
+
+    if (ui.labels.checked) {
+      const vPerp = Math.hypot(vel.x, vel.y);
+      const rText = `r = ${(vPerp / (omega * PX_PER_M)).toFixed(2)} m`;
+      const vpText = `v∥ = ${(vel.z / PX_PER_M).toFixed(2)} m/s`;
+      const vtText = `v⊥ = ${(vPerp / PX_PER_M).toFixed(2)} m/s`;
+      elements.push(mkText("label-hr", rText, (onAxis.x + center.x) / 2, (onAxis.y + center.y) / 2 - 22, "#f3c969", {
+        weight: 0.12, w: labelWidth(rText), h: 18, boxed: true, avoid,
+      }));
+      elements.push(mkText("label-hvp", vpText, center.x + 46, center.y - 34, "#f3c969", {
+        weight: 0.12, w: labelWidth(vpText), h: 18, boxed: true, avoid,
+      }));
+      elements.push(mkText("label-hvt", vtText, center.x + 46, center.y + 34, "#63e6d4", {
+        weight: 0.12, w: labelWidth(vtText), h: 18, boxed: true, avoid,
+      }));
+    }
+    return elements;
+  }
+
   function buildGraphDynamic() {
-    if (!ui.graph.checked || scene === "tower") return [];
+    if (!ui.graph.checked || scene === "tower" || scene === "helix") return [];
     if (scene === "friction") {
       const series = [
         { id: "graph-block", history: frictionState.historyBlock, color: "#63e6d4" },
@@ -1722,7 +2542,26 @@
         const points = [];
         for (const sample of history) {
           if (sample.t > GRAPH.tMax) break;
-          points.push({ x: graphX(sample.t), y: graphY(sample.v) });
+          points.push({ x: graphX(sample.t), y: graphYOf(sample.v) });
+        }
+        if (points.length < 2) return;
+        const last = points[points.length - 1];
+        elements.push({ id, kind: "polyline", points, color, lineWidth: 1.6 });
+        elements.push({ id: `${id}-dot`, kind: "dot", x: last.x, y: last.y, radius: 2.6, color });
+      });
+      return elements;
+    }
+    if (scene === "collision") {
+      const series = [
+        { id: "graph-m1", history: collisionState.history1, color: "#63e6d4" },
+        { id: "graph-m2", history: collisionState.history2, color: "#f3c969" },
+      ];
+      const elements = [];
+      series.forEach(({ id, history, color }) => {
+        const points = [];
+        for (const sample of history) {
+          if (sample.t > GRAPH.tMax) break;
+          points.push({ x: graphX(sample.t), y: graphYOf(sample.v) });
         }
         if (points.length < 2) return;
         const last = points[points.length - 1];
@@ -1735,7 +2574,7 @@
       const points = [];
       for (const sample of inductionState.history) {
         if (sample.t > GRAPH.tMax) break;
-        points.push({ x: graphX(sample.t), y: graphY(sample.v) });
+        points.push({ x: graphX(sample.t), y: graphYOf(sample.v) });
       }
       if (points.length < 2) return [];
       const last = points[points.length - 1];
@@ -1744,11 +2583,15 @@
         { id: "graph-dot", kind: "dot", x: last.x, y: last.y, radius: 2.6, color: "#63e6d4" },
       ];
     }
-    const state = scene === "accel" ? accelState : scene === "orbit" ? orbitState : fieldState;
+    const state = scene === "accel" ? accelState
+      : scene === "orbit" ? orbitState
+        : scene === "projectile" ? projectileState
+          : scene === "spring" ? springState
+            : fieldState;
     const points = [];
     for (const sample of state.history) {
       if (sample.t > GRAPH.tMax) break;
-      points.push({ x: graphX(sample.t), y: graphY(sample.v) });
+      points.push({ x: graphX(sample.t), y: graphYOf(sample.v) });
     }
     if (points.length < 2) return [];
     const last = points[points.length - 1];
@@ -1764,6 +2607,10 @@
     field: buildDynamicField,
     friction: buildDynamicFriction,
     induction: buildDynamicInduction,
+    projectile: buildDynamicProjectile,
+    spring: buildDynamicSpring,
+    collision: buildDynamicCollision,
+    helix: buildDynamicHelix,
     tower: buildDynamicTower,
   };
   const STATIC_BUILDERS = {
@@ -1772,6 +2619,10 @@
     field: buildStaticField,
     friction: buildStaticFriction,
     induction: buildStaticInduction,
+    projectile: buildStaticProjectile,
+    spring: buildStaticSpring,
+    collision: buildStaticCollision,
+    helix: buildStaticHelix,
     tower: buildStaticTower,
   };
 
@@ -1787,7 +2638,7 @@
     const key = `${scene}|${ui.graph.checked ? 1 : 0}|${variant}`;
     if (staticCache.key === key && staticCache.result) return staticCache.result;
     const elements = STATIC_BUILDERS[scene]();
-    if (ui.graph.checked && scene !== "tower") elements.push(...buildStaticGraph());
+    if (ui.graph.checked && scene !== "tower" && scene !== "helix") elements.push(...buildStaticGraph());
     const result = solveScene(elements, { width: WIDTH, height: HEIGHT, margin: 6 }, null);
     staticCache = { key, result };
     return result;
@@ -1889,6 +2740,40 @@
       set("v0", terminal === null ? "∞" : terminal.toFixed(2));
       set("PF", inductionState.powerF.toFixed(2));
       set("PR", inductionState.powerR.toFixed(2));
+    } else if (scene === "projectile") {
+      set("t", projectileState.t.toFixed(2));
+      set("x", projectileState.x.toFixed(2));
+      set("y", Math.max(0, projectileState.y).toFixed(2));
+      set("vx", projectileState.vx.toFixed(2));
+      set("vy", projectileState.vy.toFixed(2));
+      set("v", Math.hypot(projectileState.vx, projectileState.vy).toFixed(2));
+    } else if (scene === "spring") {
+      const omega = Math.sqrt(Number(ui.springK.value || 1.2) / SPRING.mass);
+      set("t", springState.t.toFixed(2));
+      set("x", springState.x.toFixed(2));
+      set("v", springState.v.toFixed(2));
+      set("a", springState.a.toFixed(2));
+      set("T", (2 * Math.PI / omega).toFixed(2));
+      set("ω", omega.toFixed(2));
+    } else if (scene === "collision") {
+      const mass2 = COLLISION.mass1 * Number(ui.massRatio.value || 1.5);
+      set("t", collisionState.t.toFixed(2));
+      set("v1", collisionState.v1.toFixed(2));
+      set("v2", collisionState.v2.toFixed(2));
+      set("P", (COLLISION.mass1 * collisionState.v1 + mass2 * collisionState.v2).toFixed(2));
+      set("K", (0.5 * COLLISION.mass1 * collisionState.v1 ** 2
+        + 0.5 * mass2 * collisionState.v2 ** 2).toFixed(2));
+      set("mr", Number(ui.massRatio.value || 1.5).toFixed(2));
+    } else if (scene === "helix") {
+      const omega = Math.abs(chargeSign() * OMEGA_BASE * fieldStrength());
+      const vPerp = Math.hypot(helixState.velocity.x, helixState.velocity.y);
+      set("t", helixState.t.toFixed(2));
+      set("v", (helixState.speed / PX_PER_M).toFixed(2));
+      set("vp", (helixState.velocity.z / PX_PER_M).toFixed(2));
+      set("vt", (vPerp / PX_PER_M).toFixed(2));
+      set("r", (vPerp / (omega * PX_PER_M)).toFixed(2));
+      set("T", (2 * Math.PI / omega).toFixed(2));
+      set("n", String(Math.floor(helixState.turns) + 1));
     } else if (scene === "tower") {
       const state = towerState;
       set("t", state.t.toFixed(2));
@@ -2198,6 +3083,10 @@
       else if (scene === "field") stepField(dt);
       else if (scene === "induction") stepInduction(dt);
       else if (scene === "tower") stepTower(dt);
+      else if (scene === "projectile") stepProjectile(dt);
+      else if (scene === "spring") stepSpring(dt);
+      else if (scene === "collision") stepCollision(dt);
+      else if (scene === "helix") stepHelix(dt);
       else stepFriction(dt);
       updateEnergy(solution ? solution.parts || {} : {});
       updateReadouts(false);
@@ -2236,10 +3125,24 @@
   ui.field.addEventListener("input", () => {
     ui.fieldValue.value = `${Number(ui.field.value).toFixed(1)}×`;
     warmField = null;
+    warmHelix = null;
     render();
   });
   ui.charge.addEventListener("change", () => {
     warmField = null;
+    warmHelix = null;
+    render();
+  });
+  ui.springK.addEventListener("input", () => {
+    ui.springKValue.value = Number(ui.springK.value).toFixed(2);
+    render();
+  });
+  ui.massRatio.addEventListener("input", () => {
+    ui.massRatioValue.value = Number(ui.massRatio.value).toFixed(2);
+    collisionState = createCollisionState();
+    warmCollision = null;
+    solution = null;
+    dynamicWarm = null;
     render();
   });
   ui.mu.addEventListener("input", () => {
@@ -2310,8 +3213,22 @@
     return null;
   }
 
+  // 抛体发射速度手柄：tip 跟随当前 v₀ 设置
+  function projectileLaunchTip() {
+    const length = PROJECTILE.speed * 9;
+    return {
+      x: PROJECTILE.originX + Math.cos(PROJECTILE.angle) * length,
+      y: PROJECTILE.groundY - Math.sin(PROJECTILE.angle) * length,
+    };
+  }
+
   function findInteractiveHandle(point) {
     if (!ui.vectors.checked) return null;
+    if (scene === "projectile") {
+      const tip = projectileLaunchTip();
+      if (Math.hypot(point.x - tip.x, point.y - tip.y) <= 16) return "projectile-launch";
+      return null;
+    }
     if (scene === "orbit") {
       const hx = (CIRCLE.x + orbitState.position.x) / 2;
       const hy = (CIRCLE.y + orbitState.position.y) / 2;
@@ -2368,7 +3285,30 @@
       return;
     }
     const handle = findInteractiveHandle(point);
-    if (!handle) return;
+    if (!handle) {
+      // 螺旋场景：没有命中手柄时，拖动即旋转 3D 相机
+      if (scene === "helix") {
+        interaction.dragging = {
+          handle: "helix-camera",
+          kind: "camera",
+          startX: point.x,
+          startY: point.y,
+          yawStart: helixCamera.yaw,
+          pitchStart: helixCamera.pitch,
+        };
+        canvas.setPointerCapture(event.pointerId);
+        canvas.style.cursor = "grabbing";
+        event.preventDefault();
+      }
+      return;
+    }
+    if (handle === "projectile-launch") {
+      interaction.dragging = { handle, kind: "launch2d" };
+      canvas.setPointerCapture(event.pointerId);
+      canvas.style.cursor = "grabbing";
+      event.preventDefault();
+      return;
+    }
     if (handle === "orbit-radius") {
       // 记录起拖时的半径与指针到圆心的距离，拖动时按增量改变半径
       interaction.dragging = {
@@ -2406,6 +3346,27 @@
   canvas.addEventListener("pointermove", (event) => {
     const point = canvasPoint(event);
     if (interaction.dragging) {
+      if (interaction.dragging.kind === "camera") {
+        helixCamera.yaw = interaction.dragging.yawStart + (point.x - interaction.dragging.startX) * 0.009;
+        helixCamera.pitch = clamp(
+          interaction.dragging.pitchStart - (point.y - interaction.dragging.startY) * 0.007,
+          0.12, 1.35,
+        );
+        event.preventDefault();
+        return;
+      }
+      if (interaction.dragging.kind === "launch2d") {
+        // 从发射点指向当前指针的向量，就是新的 v₀
+        const dx = point.x - PROJECTILE.originX;
+        const dy = PROJECTILE.groundY - point.y;
+        PROJECTILE.angle = clamp(Math.atan2(dy, Math.max(dx, 12)), 0.12, 1.5);
+        PROJECTILE.speed = clamp(Math.hypot(dx, dy) / 9, 3, 14);
+        projectileState = createProjectileState();
+        warmProjectile = null;
+        solution = null;
+        event.preventDefault();
+        return;
+      }
       if (interaction.dragging.kind === "tower") {
         const tower = towerState.towers[interaction.dragging.index];
         if (tower) {
@@ -2455,6 +3416,9 @@
 
   buildPanels();
   resetStates();
+  // 支持 ?scene=helix 之类的直达链接
+  const requested = new URLSearchParams(window.location.search).get("scene");
+  if (requested && CONFIG[requested] && requested !== scene) switchScene(requested);
   resizeCanvas();
   requestAnimationFrame(frame);
 })();

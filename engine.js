@@ -1147,6 +1147,352 @@
   // variables (their coordinates are the only things that move); elements without
   // one are declared geometry that the solver passes through. Sizes, colours and
   // primitive kinds are always constants.
+  // Projectile motion. The solver is only told: horizontal acceleration is zero,
+  // vertical acceleration is g pointing down. The parabola — and the fact that
+  // vx stays constant while vy grows linearly — is just the optimum of that.
+  class ProjectileSolver {
+    constructor({ horizon = 14, timeStep = 0.05 } = {}) {
+      this.horizon = horizon;
+      this.timeStep = timeStep;
+      this.optimizer = new AdamOptimizer({ iterations: 50, learningRate: 0.6 });
+    }
+
+    solve(state, params, warmStart) {
+      const horizon = this.horizon;
+      const dt = this.timeStep;
+      const g = params.gravity;
+      const wGrav = 1.0;
+
+      const initial = new Float64Array(horizon * 2);
+      let guessX = state.velocity.x;
+      let guessY = state.velocity.y;
+      for (let k = 0; k < horizon; k += 1) {
+        const index = k * 2;
+        if (warmStart && warmStart.length === horizon * 2 && Number.isFinite(warmStart[index])) {
+          initial[index] = warmStart[index];
+          initial[index + 1] = warmStart[index + 1];
+        } else {
+          initial[index] = guessX;
+          initial[index + 1] = guessY;
+          guessY += g * dt;
+        }
+      }
+
+      const evaluate = (variables, gradient) => {
+        const parts = { gravity: 0 };
+        for (let k = 0; k < horizon; k += 1) {
+          const index = k * 2;
+          const vx = variables[index];
+          const vy = variables[index + 1];
+          const previousX = k === 0 ? state.velocity.x : variables[index - 2];
+          const previousY = k === 0 ? state.velocity.y : variables[index - 1];
+
+          const errorX = (vx - previousX) / dt;
+          const errorY = (vy - previousY) / dt + g;
+          parts.gravity += wGrav * (errorX * errorX + errorY * errorY);
+          const derivativeX = 2 * wGrav * errorX / dt;
+          const derivativeY = 2 * wGrav * errorY / dt;
+          gradient[index] += derivativeX;
+          gradient[index + 1] += derivativeY;
+          if (k > 0) {
+            gradient[index - 2] -= derivativeX;
+            gradient[index - 1] -= derivativeY;
+          }
+        }
+        return { total: parts.gravity, parts };
+      };
+
+      const project = (variables) => {
+        for (let index = 0; index < variables.length; index += 1) {
+          variables[index] = clamp(variables[index], -2000, 2000);
+        }
+      };
+
+      project(initial);
+      const result = this.optimizer.solve(initial, evaluate, project);
+      const trajectory = [{ x: state.position.x, y: state.position.y }];
+      let x = state.position.x;
+      let y = state.position.y;
+      for (let k = 0; k < horizon; k += 1) {
+        x += result.x[k * 2] * dt;
+        y += result.x[k * 2 + 1] * dt;
+        trajectory.push({ x, y });
+      }
+      return { ...result, trajectory };
+    }
+  }
+
+  // Spring oscillator. The only objective is that acceleration opposes the
+  // displacement: a = -(k/m)·x, where x comes from integrating the very
+  // velocities being solved. The sine curve is never referenced — it emerges.
+  class SpringSolver {
+    constructor({ horizon = 16, timeStep = 0.05 } = {}) {
+      this.horizon = horizon;
+      this.timeStep = timeStep;
+      this.optimizer = new AdamOptimizer({ iterations: 70, learningRate: 0.08 });
+    }
+
+    solve(state, params, warmStart) {
+      const horizon = this.horizon;
+      const dt = this.timeStep;
+      const omega2 = params.stiffness / params.mass;
+      const wSpring = 1.0;
+
+      // Seed from the analytic phase of the current state: x = A·cos(ωt + φ).
+      const omega = Math.sqrt(omega2);
+      const initial = new Float64Array(horizon);
+      for (let k = 0; k < horizon; k += 1) {
+        if (warmStart && warmStart.length === horizon && Number.isFinite(warmStart[k])) {
+          initial[k] = warmStart[k];
+        } else {
+          const t = (k + 1) * dt;
+          initial[k] = state.v * Math.cos(omega * t)
+            - state.x * omega * Math.sin(omega * t);
+        }
+      }
+
+      const evaluate = (variables, gradient) => {
+        const parts = { spring: 0 };
+        let x = state.x;
+        let suffix = 0;
+        const residuals = new Float64Array(horizon);
+
+        for (let k = 0; k < horizon; k += 1) {
+          x += variables[k] * dt;
+          const previous = k === 0 ? state.v : variables[k - 1];
+          const accel = (variables[k] - previous) / dt;
+          const residual = accel + omega2 * x;
+          residuals[k] = residual;
+          parts.spring += wSpring * residual * residual;
+
+          // x depends on every v up to k, so the residual at k contributes to
+          // all earlier variables through the running suffix below.
+          gradient[k] += 2 * wSpring * residual / dt;
+          if (k > 0) gradient[k - 1] -= 2 * wSpring * residual / dt;
+        }
+
+        for (let k = horizon - 1; k >= 0; k -= 1) {
+          suffix += 2 * wSpring * residuals[k] * omega2 * dt;
+          gradient[k] += suffix;
+        }
+        return { total: parts.spring, parts };
+      };
+
+      const project = (variables) => {
+        for (let index = 0; index < variables.length; index += 1) {
+          variables[index] = clamp(variables[index], -60, 60);
+        }
+      };
+
+      project(initial);
+      const result = this.optimizer.solve(initial, evaluate, project);
+      const trajectory = [{ x: state.x, t: 0 }];
+      let x = state.x;
+      for (let k = 0; k < horizon; k += 1) {
+        x += result.x[k] * dt;
+        trajectory.push({ x, t: (k + 1) * dt });
+      }
+      return { ...result, trajectory };
+    }
+  }
+
+  // Elastic collision of two sliders on a smooth track. The solver is told
+  // only Newton's law with a contact force: when the bodies interpenetrate, a
+  // repulsion pushes them apart, always in equal-and-opposite pairs. The force
+  // is evaluated from the CURRENT penetration (physics is causal — a planned
+  // future contact must not change this frame's velocities), so momentum
+  // conservation and the elastic exchange emerge from the paired force.
+  class CollisionSolver {
+    constructor({ horizon = 16, timeStep = 0.05 } = {}) {
+      this.horizon = horizon;
+      this.timeStep = timeStep;
+      this.optimizer = new AdamOptimizer({ iterations: 60, learningRate: 0.2 });
+    }
+
+    solve(state, params, warmStart) {
+      const horizon = this.horizon;
+      const dt = this.timeStep;
+      const m1 = params.mass1;
+      const m2 = params.mass2;
+      const minGap = params.minGap;
+      const stiffness = params.stiffness ?? 260;
+
+      const penetration = Math.max(0, state.x1 + minGap - state.x2);
+      const contactForce = stiffness * penetration;
+
+      // During contact the force changes fast, so a stale warm start is worse
+      // than the exact constant-acceleration seed; free flight warm-starts.
+      const useWarm = contactForce === 0 && warmStart && warmStart.length === horizon * 2;
+      const initial = new Float64Array(horizon * 2);
+      for (let k = 0; k < horizon; k += 1) {
+        const index = k * 2;
+        if (useWarm && Number.isFinite(warmStart[index])) {
+          initial[index] = warmStart[index];
+          initial[index + 1] = warmStart[index + 1];
+        } else {
+          initial[index] = state.v1 - (contactForce / m1) * (k + 1) * dt;
+          initial[index + 1] = state.v2 + (contactForce / m2) * (k + 1) * dt;
+        }
+      }
+
+      const evaluate = (variables, gradient) => {
+        const parts = { body1: 0, body2: 0 };
+        for (let k = 0; k < horizon; k += 1) {
+          const index = k * 2;
+          const previous1 = k === 0 ? state.v1 : variables[index - 2];
+          const previous2 = k === 0 ? state.v2 : variables[index - 1];
+
+          const res1 = m1 * (variables[index] - previous1) / dt + contactForce;
+          const res2 = m2 * (variables[index + 1] - previous2) / dt - contactForce;
+          parts.body1 += res1 * res1;
+          parts.body2 += res2 * res2;
+
+          gradient[index] += 2 * res1 * m1 / dt;
+          gradient[index + 1] += 2 * res2 * m2 / dt;
+          if (k > 0) {
+            gradient[index - 2] -= 2 * res1 * m1 / dt;
+            gradient[index - 1] -= 2 * res2 * m2 / dt;
+          }
+        }
+        return { total: parts.body1 + parts.body2, parts };
+      };
+
+      const project = (variables) => {
+        for (let index = 0; index < variables.length; index += 1) {
+          variables[index] = clamp(variables[index], -40, 40);
+        }
+      };
+
+      project(initial);
+      const result = this.optimizer.solve(initial, evaluate, project);
+      const path1 = [{ x: state.x1, v: state.v1 }];
+      const path2 = [{ x: state.x2, v: state.v2 }];
+      let x1 = state.x1;
+      let x2 = state.x2;
+      for (let k = 0; k < horizon; k += 1) {
+        x1 += result.x[k * 2] * dt;
+        x2 += result.x[k * 2 + 1] * dt;
+        path1.push({ x: x1, v: result.x[k * 2] });
+        path2.push({ x: x2, v: result.x[k * 2 + 1] });
+      }
+      return { ...result, path1, path2 };
+    }
+  }
+
+  // Charged particle in a uniform magnetic field with a velocity component
+  // along the field: the helix. The objective is the 3D version of the 2D
+  // deflection scene — each velocity is the previous one rotated about the B
+  // axis by a fixed angle, and the speed never changes. Nothing in the solver
+  // knows that the parallel component survives; the helix is the optimum.
+  class HelixSolver {
+    constructor({ horizon = 14, timeStep = 0.05 } = {}) {
+      this.horizon = horizon;
+      this.timeStep = timeStep;
+      this.optimizer = new AdamOptimizer({ iterations: 44, learningRate: 0.9 });
+    }
+
+    solve(state, params, warmStart) {
+      const horizon = this.horizon;
+      const dt = this.timeStep;
+      // B is along +z; positive omega rotates x toward y.
+      const theta = (params.omega || 0) * dt;
+      const cos = Math.cos(theta);
+      const sin = Math.sin(theta);
+      const baseSpeed = Math.hypot(state.velocity.x, state.velocity.y, state.velocity.z) || 1;
+      const wRotate = 1;
+      const wSpeed = 0.06;
+
+      const rotate = (v, out, offset) => {
+        out[offset] = cos * v.x - sin * v.y;
+        out[offset + 1] = sin * v.x + cos * v.y;
+        out[offset + 2] = v.z;
+      };
+
+      const initial = new Float64Array(horizon * 3);
+      let guess = { x: state.velocity.x, y: state.velocity.y, z: state.velocity.z };
+      const stepped = new Float64Array(3);
+      for (let k = 0; k < horizon; k += 1) {
+        const index = k * 3;
+        if (warmStart && warmStart.length === horizon * 3 && Number.isFinite(warmStart[index])) {
+          initial[index] = warmStart[index];
+          initial[index + 1] = warmStart[index + 1];
+          initial[index + 2] = warmStart[index + 2];
+        } else {
+          rotate(guess, stepped, 0);
+          initial[index] = stepped[0];
+          initial[index + 1] = stepped[1];
+          initial[index + 2] = stepped[2];
+          guess = { x: stepped[0], y: stepped[1], z: stepped[2] };
+        }
+      }
+
+      const evaluate = (variables, gradient) => {
+        const parts = { rotate: 0, speed: 0 };
+        for (let k = 0; k < horizon; k += 1) {
+          const index = k * 3;
+          const vx = variables[index];
+          const vy = variables[index + 1];
+          const vz = variables[index + 2];
+          const previous = k === 0
+            ? state.velocity
+            : { x: variables[index - 3], y: variables[index - 2], z: variables[index - 1] };
+          const predictedX = cos * previous.x - sin * previous.y;
+          const predictedY = sin * previous.x + cos * previous.y;
+          const predictedZ = previous.z;
+          const errorX = vx - predictedX;
+          const errorY = vy - predictedY;
+          const errorZ = vz - predictedZ;
+          parts.rotate += wRotate * (errorX * errorX + errorY * errorY + errorZ * errorZ);
+          gradient[index] += 2 * wRotate * errorX;
+          gradient[index + 1] += 2 * wRotate * errorY;
+          gradient[index + 2] += 2 * wRotate * errorZ;
+          if (k > 0) {
+            gradient[index - 3] -= 2 * wRotate * (cos * errorX + sin * errorY);
+            gradient[index - 2] -= 2 * wRotate * (-sin * errorX + cos * errorY);
+            gradient[index - 1] -= 2 * wRotate * errorZ;
+          }
+
+          const speed = Math.hypot(vx, vy, vz) || 1e-6;
+          const speedError = speed - baseSpeed;
+          parts.speed += wSpeed * speedError * speedError;
+          const speedGradient = 2 * wSpeed * speedError / speed;
+          gradient[index] += speedGradient * vx;
+          gradient[index + 1] += speedGradient * vy;
+          gradient[index + 2] += speedGradient * vz;
+        }
+        return { total: parts.rotate + parts.speed, parts };
+      };
+
+      const project = (variables) => {
+        const limit = baseSpeed * 1.25;
+        for (let k = 0; k < horizon; k += 1) {
+          const index = k * 3;
+          const speed = Math.hypot(variables[index], variables[index + 1], variables[index + 2]);
+          if (speed > limit) {
+            const scale = limit / speed;
+            variables[index] *= scale;
+            variables[index + 1] *= scale;
+            variables[index + 2] *= scale;
+          }
+        }
+      };
+
+      project(initial);
+      const result = this.optimizer.solve(initial, evaluate, project);
+      const trajectory = [{ x: state.position.x, y: state.position.y, z: state.position.z }];
+      let x = state.position.x;
+      let y = state.position.y;
+      let z = state.position.z;
+      for (let k = 0; k < horizon; k += 1) {
+        x += result.x[k * 3] * dt;
+        y += result.x[k * 3 + 1] * dt;
+        z += result.x[k * 3 + 2] * dt;
+        trajectory.push({ x, y, z });
+      }
+      return { ...result, trajectory };
+    }
+  }
+
   function solveScene(elements, options = {}, warmStart) {
     const width = options.width ?? 960;
     const height = options.height ?? 600;
@@ -1281,6 +1627,7 @@
 
   window.OptiEngine = {
     AdamOptimizer, MotionProblem, optimizeLayout, optimizePickup, optimizeLabels,
-    AccelSolver, OrbitSolver, LorentzSolver, FrictionSolver, InductionSolver, solveScene,
+    AccelSolver, OrbitSolver, LorentzSolver, FrictionSolver, InductionSolver,
+    ProjectileSolver, SpringSolver, CollisionSolver, HelixSolver, solveScene,
   };
 })();
