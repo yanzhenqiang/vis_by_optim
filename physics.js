@@ -142,7 +142,7 @@
     tower: {
       title: "物理塔防 · 抛体拦截",
       caption: "PHYSICS TOWER DEFENSE",
-      copy: "敌人沿地面推进，炮塔用抛体运动拦截：发射速率固定，只解一个时间 t，让抛物线正好落在移动目标上。✦ 点击画布空地可加一座炮塔（最多 4 座）。",
+      copy: "敌人沿地面推进，炮塔用抛体运动拦截：发射速率固定，只解一个时间 t，让抛物线正好落在移动目标上。✦ 点击空地加炮塔，拖动炮塔可换位置（最多 4 座）。",
       formula: "x(t) = x₀ + vₓt<br>y(t) = y₀ + v_y t − ½gt²<br>vₓ² + v_y² = v₀²",
       keys: [["motion", "抛体运动"], ["constraint", "命中约束"], ["plan", "拦截时间"]],
       energies: [["spawn", "出战"], ["hit", "命中"], ["miss", "落空"]],
@@ -1043,10 +1043,12 @@
     });
 
     state.towers.forEach((tower, index) => {
+      const active = interaction.dragging?.kind === "tower" && interaction.dragging.index === index;
       elements.push({
         id: `td-tower-${index}`, kind: "circle",
         x: tower.x, y: tower.y - 10, radius: TD.towerR,
-        fill: "rgba(99,230,212,.14)", stroke: "#63e6d4", lineWidth: 2,
+        fill: active ? "rgba(99,230,212,.34)" : "rgba(99,230,212,.14)",
+        stroke: "#63e6d4", lineWidth: active ? 3 : 2,
       });
       elements.push({
         id: `td-tower-core-${index}`, kind: "dot",
@@ -2278,6 +2280,24 @@
     const point = canvasPoint(event);
     if (scene === "tower") {
       const state = towerState;
+      const hitIndex = state.towers.findIndex(
+        (tower) => Math.hypot(tower.x - point.x, (tower.y - 10) - point.y) <= TD.towerR + 6,
+      );
+      if (hitIndex >= 0) {
+        // 按住已有炮塔：拖动换位置
+        const tower = state.towers[hitIndex];
+        interaction.dragging = {
+          handle: "tower-drag",
+          kind: "tower",
+          index: hitIndex,
+          offsetX: point.x - tower.x,
+          offsetY: point.y - tower.y,
+        };
+        canvas.setPointerCapture(event.pointerId);
+        canvas.style.cursor = "grabbing";
+        event.preventDefault();
+        return;
+      }
       const roomy = point.y > 120 && point.y < TD.laneY - 96 && point.x > 96 && point.x < 860;
       const clear = state.towers.every((tower) => Math.hypot(tower.x - point.x, tower.y - point.y) > 42);
       if (roomy && clear && state.towers.length < TD.maxTowers) {
@@ -2327,6 +2347,15 @@
   canvas.addEventListener("pointermove", (event) => {
     const point = canvasPoint(event);
     if (interaction.dragging) {
+      if (interaction.dragging.kind === "tower") {
+        const tower = towerState.towers[interaction.dragging.index];
+        if (tower) {
+          tower.x = clamp(point.x - interaction.dragging.offsetX, 100, 858);
+          tower.y = clamp(point.y - interaction.dragging.offsetY, 120, TD.laneY - 96);
+        }
+        event.preventDefault();
+        return;
+      }
       if (interaction.dragging.kind === "radius") {
         const dist = Math.hypot(point.x - CIRCLE.x, point.y - CIRCLE.y);
         applyOrbitRadius(interaction.dragging.radiusStart + (dist - interaction.dragging.distStart));
