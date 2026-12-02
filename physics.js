@@ -64,11 +64,38 @@
   };
 
   const TD = {
-    laneY: 486, startX: 66, baseX: 900, enemyR: 15,
-    baseHp: 5, towerR: 16, launchSpeed: 560, gravity: 420,
+    path: [
+      { x: 56, y: 520 }, { x: 800, y: 520 }, { x: 800, y: 424 },
+      { x: 250, y: 424 }, { x: 250, y: 536 }, { x: 884, y: 536 },
+    ],
+    enemyR: 15, baseHp: 5, towerR: 16, launchSpeed: 560, gravity: 420,
     spawnInterval: 1.45, fireInterval: 0.95, maxTowers: 4,
-    defaultTowers: [{ x: 236, y: 372 }, { x: 704, y: 372 }],
+    fieldZone: { x: 356, y: 396, w: 310, h: 158 },
+    damping: 0.22,
+    defaultTowers: [{ x: 300, y: 330 }, { x: 650, y: 300 }],
   };
+  TD.segLengths = [];
+  TD.totalLength = 0;
+  for (let i = 1; i < TD.path.length; i += 1) {
+    const length = Math.hypot(TD.path[i].x - TD.path[i - 1].x, TD.path[i].y - TD.path[i - 1].y);
+    TD.segLengths.push(length);
+    TD.totalLength += length;
+  }
+
+  // 折线上的点：按走过的弧长取坐标
+  function pathPointAt(distance) {
+    let remain = clamp(distance, 0, TD.totalLength);
+    for (let i = 0; i < TD.segLengths.length; i += 1) {
+      if (remain <= TD.segLengths[i] || i === TD.segLengths.length - 1) {
+        const from = TD.path[i];
+        const to = TD.path[i + 1];
+        const k = TD.segLengths[i] > 0 ? remain / TD.segLengths[i] : 0;
+        return { x: from.x + (to.x - from.x) * k, y: from.y + (to.y - from.y) * k };
+      }
+      remain -= TD.segLengths[i];
+    }
+    return { ...TD.path[TD.path.length - 1] };
+  }
 
   const FONT_SMALL = "9px ui-monospace, SFMono-Regular, Consolas, monospace";
   const FONT_TAG = "10px ui-monospace, SFMono-Regular, Consolas, monospace";
@@ -142,8 +169,8 @@
     tower: {
       title: "物理塔防 · 抛体拦截",
       caption: "PHYSICS TOWER DEFENSE",
-      copy: "敌人沿地面推进，炮塔用抛体运动拦截：发射速率固定，只解一个时间 t，让抛物线正好落在移动目标上。✦ 点击空地加炮塔，拖动炮塔可换位置（最多 4 座）。",
-      formula: "x(t) = x₀ + vₓt<br>y(t) = y₀ + v_y t − ½gt²<br>vₓ² + v_y² = v₀²",
+      copy: "敌人沿折线轨道推进，炮塔用抛体运动拦截：发射速率固定，只解一个时间 t，让抛物线正好落在移动目标上。敌人是金属导体，穿过磁场区时受涡流阻尼减速（B 越强减速越快）。✦ 点击空地加塔，拖动炮塔换位置。",
+      formula: "x(t) = x₀ + vₓt<br>y(t) = y₀ + v_y t − ½gt²<br>阻尼：F = −B²L²v/R",
       keys: [["motion", "抛体运动"], ["constraint", "命中约束"], ["plan", "拦截时间"]],
       energies: [["spawn", "出战"], ["hit", "命中"], ["miss", "落空"]],
       energyScale: 30,
@@ -300,9 +327,9 @@
 
   // 已知发射速率与重力，解一个时间 t，使抛体在 t 时刻恰好到达目标预测位置
   function towerRequiredSpeed(tower, enemy, t) {
-    const targetX = enemy.x + enemy.speed * t;
-    const vx = (targetX - tower.x) / t;
-    const vy = (enemy.y - (tower.y - 6) + 0.5 * TD.gravity * t * t) / t;
+    const target = pathPointAt(enemy.dist + enemy.speed * t);
+    const vx = (target.x - tower.x) / t;
+    const vy = (target.y - (tower.y - 6) + 0.5 * TD.gravity * t * t) / t;
     return { vx, vy, speed: Math.hypot(vx, vy) };
   }
 
@@ -324,15 +351,27 @@
 
     state.spawnTimer -= dt;
     if (state.spawnTimer <= 0) {
-      state.enemies.push({ x: TD.startX, y: TD.laneY, hp: 3, speed: 40 + state.wave * 3 });
+      const speed = 40 + state.wave * 3;
+      state.enemies.push({ dist: 0, hp: 3, speed, baseSpeed: speed });
       state.spawned += 1;
       if (state.spawned % 5 === 0) state.wave += 1;
       state.spawnTimer = TD.spawnInterval;
     }
 
-    for (const enemy of state.enemies) enemy.x += enemy.speed * dt;
+    const zone = TD.fieldZone;
+    const fieldB = fieldStrength();
+    for (const enemy of state.enemies) {
+      const point = pathPointAt(enemy.dist);
+      const inside = point.x >= zone.x && point.x <= zone.x + zone.w
+        && point.y >= zone.y && point.y <= zone.y + zone.h;
+      if (inside) {
+        // 涡流阻尼：导体在磁场中受到的阻力正比于速度，B² 越强衰减越快
+        enemy.speed = Math.max(12, enemy.speed * Math.exp(-TD.damping * fieldB * fieldB * dt));
+      }
+      enemy.dist += enemy.speed * dt;
+    }
     for (let i = state.enemies.length - 1; i >= 0; i -= 1) {
-      if (state.enemies[i].x >= TD.baseX - 8) {
+      if (state.enemies[i].dist >= TD.totalLength - 6) {
         state.enemies.splice(i, 1);
         state.baseHp -= 1;
       }
@@ -355,7 +394,7 @@
       let target = null;
       for (const enemy of state.enemies) {
         if (claimed.has(enemy)) continue;
-        if (!target || enemy.x > target.x) target = enemy;
+        if (!target || enemy.dist > target.dist) target = enemy;
       }
       if (!target) continue;
       const shot = towerAim(tower, target);
@@ -381,7 +420,8 @@
       let hit = false;
       for (let j = state.enemies.length - 1; j >= 0; j -= 1) {
         const enemy = state.enemies[j];
-        if (Math.hypot(enemy.x - shot.x, enemy.y - shot.y) <= TD.enemyR + 3) {
+        const point = pathPointAt(enemy.dist);
+        if (Math.hypot(point.x - shot.x, point.y - shot.y) <= TD.enemyR + 3) {
           enemy.hp -= 1;
           state.hits += 1;
           if (enemy.hp <= 0) state.enemies.splice(j, 1);
@@ -979,25 +1019,41 @@
   function buildStaticTower() {
     const elements = [];
     elements.push({
-      id: "td-lane", kind: "line",
-      points: [{ x: TD.startX - 28, y: TD.laneY }, { x: TD.baseX - 6, y: TD.laneY }],
+      id: "td-path", kind: "polyline", points: TD.path,
       color: "#26333e", lineWidth: 24,
     });
     elements.push({
-      id: "td-lane-edge", kind: "line",
-      points: [{ x: TD.startX - 28, y: TD.laneY - 12 }, { x: TD.baseX - 6, y: TD.laneY - 12 }],
-      color: "#3b4c5a", lineWidth: 1.2,
+      id: "td-path-center", kind: "polyline", points: TD.path,
+      color: "rgba(126,153,169,.28)", lineWidth: 1, dash: [7, 8],
     });
+
+    // 磁场区：金属敌人穿过时受涡流阻尼而减速
+    const zone = TD.fieldZone;
+    elements.push({
+      id: "td-zone", kind: "rect",
+      x: zone.x, y: zone.y, w: zone.w, h: zone.h,
+      fill: "rgba(124,196,255,.05)", stroke: "rgba(124,196,255,.45)", lineWidth: 1.2, dash: [5, 5],
+    });
+    for (let gx = zone.x + 30; gx < zone.x + zone.w - 12; gx += 56) {
+      for (let gy = zone.y + 22; gy < zone.y + zone.h - 10; gy += 40) {
+        elements.push({ id: `td-zone-mark-${gx}-${gy}`, kind: "times", x: gx, y: gy, size: 3, color: "rgba(124,196,255,.4)", lineWidth: 1 });
+      }
+    }
+    elements.push(mkText("td-zone-label", "×B 涡流阻尼区", zone.x + zone.w / 2, zone.y - 12, "#7cc4ff", {
+      w: 110, h: 14, font: FONT_TAG, collide: false, weight: 5,
+    }));
+
+    const end = TD.path[TD.path.length - 1];
     elements.push({
       id: "td-base", kind: "rect",
-      x: TD.baseX - 6, y: TD.laneY - 62, w: 26, h: 62,
+      x: end.x - 2, y: end.y - 54, w: 24, h: 54,
       fill: "rgba(243,201,105,.14)", stroke: "#f3c969", lineWidth: 1.6,
     });
-    elements.push(mkText("td-base-label", "BASE", TD.baseX + 7, TD.laneY - 76, "#f3c969", {
+    elements.push(mkText("td-base-label", "BASE", end.x + 14, end.y - 68, "#f3c969", {
       w: 36, h: 14, font: FONT_TAG, collide: false, weight: 6,
     }));
-    elements.push(mkText("td-hint", "点击空地放置炮塔 · 弹道受重力 g", WIDTH / 2, 62, "#8796a2", {
-      w: 230, h: 16, font: FONT_TAG, collide: false, weight: 4,
+    elements.push(mkText("td-hint", "点击空地放置炮塔 · 拖动炮塔换位 · 弹道受重力 g", WIDTH / 2, 62, "#8796a2", {
+      w: 300, h: 16, font: FONT_TAG, collide: false, weight: 4,
     }));
     return elements;
   }
@@ -1017,7 +1073,7 @@
         vy += TD.gravity * 0.02;
         x += vx * 0.02;
         y += vy * 0.02;
-        if (y > TD.laneY + 24) break;
+        if (y > HEIGHT - 10) break;
       }
       if (points.length > 1) {
         elements.push({
@@ -1028,15 +1084,18 @@
     }
 
     state.enemies.forEach((enemy, index) => {
+      const point = pathPointAt(enemy.dist);
+      const slowed = enemy.speed < enemy.baseSpeed - 2;
       elements.push({
         id: `td-enemy-${index}`, kind: "rect",
-        x: enemy.x - TD.enemyR, y: enemy.y - TD.enemyR,
+        x: point.x - TD.enemyR, y: point.y - TD.enemyR,
         w: TD.enemyR * 2, h: TD.enemyR * 2,
-        fill: "rgba(255,120,109,.2)", stroke: "#ff786d", lineWidth: 1.6,
+        fill: slowed ? "rgba(124,196,255,.28)" : "rgba(255,120,109,.2)",
+        stroke: slowed ? "#7cc4ff" : "#ff786d", lineWidth: 1.6,
       });
       elements.push({
         id: `td-hp-${index}`, kind: "rect",
-        x: enemy.x - TD.enemyR, y: enemy.y - TD.enemyR - 8,
+        x: point.x - TD.enemyR, y: point.y - TD.enemyR - 8,
         w: Math.max(2, TD.enemyR * 2 * Math.max(0, enemy.hp) / 3), h: 3,
         fill: "#ff786d", stroke: "rgba(0,0,0,0)", lineWidth: 0,
       });
@@ -2298,7 +2357,7 @@
         event.preventDefault();
         return;
       }
-      const roomy = point.y > 120 && point.y < TD.laneY - 96 && point.x > 96 && point.x < 860;
+      const roomy = point.y > 120 && point.y < 380 && point.x > 96 && point.x < 860;
       const clear = state.towers.every((tower) => Math.hypot(tower.x - point.x, tower.y - point.y) > 42);
       if (roomy && clear && state.towers.length < TD.maxTowers) {
         state.towers.push({ x: point.x, y: point.y, cooldown: 0.25 });
@@ -2351,7 +2410,7 @@
         const tower = towerState.towers[interaction.dragging.index];
         if (tower) {
           tower.x = clamp(point.x - interaction.dragging.offsetX, 100, 858);
-          tower.y = clamp(point.y - interaction.dragging.offsetY, 120, TD.laneY - 96);
+          tower.y = clamp(point.y - interaction.dragging.offsetY, 120, 380);
         }
         event.preventDefault();
         return;
