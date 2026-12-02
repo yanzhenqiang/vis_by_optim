@@ -223,8 +223,8 @@
     },
     game: {
       title: "搬运挑战 · A 到 B",
-      caption: "COURIER · YOU ARE THE OPTIMIZER",
-      copy: "小球自动重复发射，轨迹由求解器实时解出（它只知道 F = ma 的残差要最小）。你的工作是做外层优化器：调场强参数，让轨迹的终点收敛到目标旗。调几次，手感就来了。",
+      caption: "A → B COURIER",
+      copy: "小球自动重复发射，轨迹由求解器实时解出。调场强参数，让轨迹的终点落到目标旗上——调几次，手感就来了。",
       formula: String.raw`\min\ \sum_k \left\lVert m\frac{v_{k+1}-v_k}{\Delta t}-q(E+v_k\times B)\right\rVert^2`,
       keys: [["motion", "电场力"], ["constraint", "洛伦兹力"], ["plan", "你的调参"]],
     },
