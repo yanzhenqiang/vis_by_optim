@@ -3,7 +3,7 @@
 
   const {
     AccelSolver, OrbitSolver, LorentzSolver, FrictionSolver, InductionSolver,
-    ProjectileSolver, SpringSolver, CollisionSolver, HelixSolver, solveScene,
+    ProjectileSolver, SpringSolver, CollisionSolver, HelixSolver, ChargeSolver, solveScene,
   } = window.OptiEngine;
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
@@ -38,6 +38,10 @@
     springKValue: document.getElementById("springKValue"),
     massRatio: document.getElementById("massRatioInput"),
     massRatioValue: document.getElementById("massRatioValue"),
+    gameE: document.getElementById("gameEInput"),
+    gameEValue: document.getElementById("gameEValue"),
+    gameB: document.getElementById("gameBInput"),
+    gameBValue: document.getElementById("gameBValue"),
     vectors: document.getElementById("vectorsInput"),
     labels: document.getElementById("labelsInput"),
     graph: document.getElementById("graphInput"),
@@ -121,6 +125,35 @@
     speed: 150, pitchAngle: 62 * Math.PI / 180,
   };
 
+  // 搬运挑战:内层求解器只管 F=ma 残差,玩家是外层优化器
+  const GAME = { eScale: 42, bScale: 1.15, hitRadius: 26 };
+  const GAME_LEVELS = [
+    {
+      name: "第 1 关 · 电场偏转",
+      hint: "带电小球水平射入平行板电场区。调电场强度 E,让它拐进目标旗。",
+      start: { x: 96, y: 150 }, v0: { x: 290, y: 0 },
+      target: { x: 836, y: 428 },
+      regions: [{ type: "E", x: 370, y: 70, w: 280, h: 460, dirX: 0, dirY: 1 }],
+    },
+    {
+      name: "第 2 关 · 磁场圆弧",
+      hint: "匀强磁场里洛伦兹力只拐弯不加速。调 B(注意符号!),让圆弧的终点落在旗上。",
+      start: { x: 96, y: 270 }, v0: { x: 300, y: 0 },
+      target: { x: 700, y: 480 },
+      regions: [{ type: "B", x: 280, y: 90, w: 470, h: 470 }],
+    },
+    {
+      name: "第 3 关 · 电磁接力",
+      hint: "先过电场区,再进磁场区。两个参数互相耦合——这就是调参的感觉。",
+      start: { x: 80, y: 120 }, v0: { x: 300, y: 0 },
+      target: { x: 700, y: 470 },
+      regions: [
+        { type: "E", x: 210, y: 60, w: 210, h: 380, dirX: 0, dirY: 1 },
+        { type: "B", x: 470, y: 180, w: 330, h: 360 },
+      ],
+    },
+  ];
+
   const FONT_SMALL = "9px ui-monospace, SFMono-Regular, Consolas, monospace";
   const FONT_TAG = "10px ui-monospace, SFMono-Regular, Consolas, monospace";
 
@@ -188,6 +221,13 @@
       formula: String.raw`\min\ \sum_k w_1\lVert v_{k+1}-R(\hat B,\Delta\theta)\,v_k\rVert^2 + w_2(\lVert v_k\rVert-v_0)^2`,
       keys: [["constraint", "绕轴旋转"], ["behavior", "速率不变"], ["plan", "螺旋线"]],
     },
+    game: {
+      title: "搬运挑战 · A 到 B",
+      caption: "COURIER · YOU ARE THE OPTIMIZER",
+      copy: "小球自动重复发射，轨迹由求解器实时解出（它只知道 F = ma 的残差要最小）。你的工作是做外层优化器：调场强参数，让轨迹的终点收敛到目标旗。调几次，手感就来了。",
+      formula: String.raw`\min\ \sum_k \left\lVert m\frac{v_{k+1}-v_k}{\Delta t}-q(E+v_k\times B)\right\rVert^2`,
+      keys: [["motion", "电场力"], ["constraint", "洛伦兹力"], ["plan", "你的调参"]],
+    },
     tower: {
       title: "物理塔防 · 抛体拦截",
       caption: "PHYSICS TOWER DEFENSE",
@@ -206,6 +246,7 @@
   const springSolver = new SpringSolver({ horizon: 16, timeStep: 0.05 });
   const collisionSolver = new CollisionSolver({ horizon: 16, timeStep: 0.05 });
   const helixSolver = new HelixSolver({ horizon: 14, timeStep: 0.05 });
+  const chargeSolver = new ChargeSolver({ horizon: 16, timeStep: 0.05 });
 
   let scene = "accel";
   let accelState = null;
@@ -218,6 +259,8 @@
   let springState = null;
   let collisionState = null;
   let helixState = null;
+  let gameState = null;
+  let currentGameLevel = 0;
   let warmAccel = null;
   let warmOrbit = null;
   let warmField = null;
@@ -226,6 +269,7 @@
   let warmSpring = null;
   let warmCollision = null;
   let warmHelix = null;
+  let warmGame = null;
   const helixCamera = { yaw: -0.65, pitch: 0.5, auto: true };
   let solution = null;
   let running = true;
@@ -443,6 +487,27 @@
     };
   }
 
+  function createGameState(levelIndex) {
+    const level = GAME_LEVELS[levelIndex];
+    return {
+      t: 0,
+      position: { ...level.start },
+      velocity: { ...level.v0 },
+      trail: [],
+      status: "flying",   // flying | hit
+      hitT: 0,
+    };
+  }
+
+  // 当前关卡的场区,强度取自面板滑杆
+  function gameRegions() {
+    return GAME_LEVELS[currentGameLevel].regions.map((region) => (
+      region.type === "E"
+        ? { ...region, strength: Number(ui.gameE.value || 0) * GAME.eScale }
+        : { ...region, strength: Number(ui.gameB.value || 0) * GAME.bScale }
+    ));
+  }
+
   // Hand-rolled perspective projection; the camera orbits the z axis.
   function project3D(point) {
     const cy = Math.cos(helixCamera.yaw);
@@ -578,6 +643,7 @@
     springState = createSpringState();
     collisionState = createCollisionState();
     helixState = createHelixState();
+    gameState = createGameState(currentGameLevel);
     warmAccel = null;
     warmOrbit = null;
     warmField = null;
@@ -586,6 +652,7 @@
     warmSpring = null;
     warmCollision = null;
     warmHelix = null;
+    warmGame = null;
     interaction.dragging = null;
     interaction.hover = null;
     solution = null;
@@ -1017,6 +1084,63 @@
     if (helixState.position.z > HELIX.axisHalf + 30) {
       helixState = createHelixState();
       warmHelix = null;
+      solution = null;
+      dynamicWarm = null;
+    }
+  }
+
+  function stepGame(dt) {
+    const level = GAME_LEVELS[currentGameLevel];
+
+    if (gameState.status === "hit") {
+      gameState.hitT += dt;
+      if (gameState.hitT > 2.2) {
+        currentGameLevel = (currentGameLevel + 1) % GAME_LEVELS.length;
+        gameState = createGameState(currentGameLevel);
+        warmGame = null;
+        solution = null;
+        dynamicWarm = null;
+        staticCache = { key: "", result: null };
+      }
+      return;
+    }
+
+    const start = performance.now();
+    const solved = chargeSolver.solve(
+      { position: gameState.position, velocity: gameState.velocity },
+      { mass: 1, charge: 1, regions: gameRegions() },
+      warmGame,
+    );
+    solveMs = solveMs * 0.9 + (performance.now() - start) * 0.1;
+    solution = solved;
+    warmGame = solved.x;
+
+    const ax = (solved.x[0] - gameState.velocity.x) / 0.05;
+    const ay = (solved.x[1] - gameState.velocity.y) / 0.05;
+    const nextX = gameState.velocity.x + ax * dt;
+    const nextY = gameState.velocity.y + ay * dt;
+    gameState.position.x += 0.5 * (gameState.velocity.x + nextX) * dt;
+    gameState.position.y += 0.5 * (gameState.velocity.y + nextY) * dt;
+    gameState.velocity = { x: nextX, y: nextY };
+    gameState.t += dt;
+    gameState.trail.push({ ...gameState.position });
+    if (gameState.trail.length > 300) gameState.trail.shift();
+
+    const hitDistance = Math.hypot(
+      gameState.position.x - level.target.x,
+      gameState.position.y - level.target.y,
+    );
+    if (hitDistance <= GAME.hitRadius) {
+      gameState.status = "hit";
+      gameState.hitT = 0;
+      return;
+    }
+
+    const { x, y } = gameState.position;
+    if (x < -60 || x > WIDTH + 60 || y < -60 || y > HEIGHT + 60) {
+      // 没打中:自动重发,玩家接着调参
+      gameState = createGameState(currentGameLevel);
+      warmGame = null;
       solution = null;
       dynamicWarm = null;
     }
@@ -1523,6 +1647,80 @@
         weight: 40, w: 190, h: 14,
       }),
     ];
+  }
+
+  function buildStaticGame() {
+    const level = GAME_LEVELS[currentGameLevel];
+    const elements = [];
+
+    for (const region of level.regions) {
+      if (region.type === "E") {
+        elements.push({
+          id: "game-e-region", kind: "rect",
+          x: region.x, y: region.y, w: region.w, h: region.h,
+          fill: "rgba(243,201,105,.05)", stroke: "rgba(243,201,105,.35)",
+          lineWidth: 1.2, dash: [6, 6],
+        });
+        // 平行板 + 场强方向箭头
+        const dirY = region.dirY ?? 1;
+        for (let gx = region.x + 36; gx <= region.x + region.w - 20; gx += 52) {
+          const midY = region.y + region.h / 2;
+          elements.push(arrowElement(
+            `game-e-arrow-${gx}`, { x: gx, y: midY - dirY * 26 }, gx, midY + dirY * 26,
+            "rgba(243,201,105,.4)", 1.4,
+          ));
+        }
+        elements.push(mkText("game-e-label", "匀强电场 E", region.x + region.w / 2, region.y + 18, "#f3c969", {
+          weight: 40, w: 90, h: 14,
+        }));
+      } else {
+        elements.push({
+          id: "game-b-region", kind: "rect",
+          x: region.x, y: region.y, w: region.w, h: region.h,
+          fill: "rgba(126,166,255,.045)", stroke: "rgba(126,166,255,.32)",
+          lineWidth: 1.2, dash: [6, 6],
+        });
+        for (let gy = region.y + 42; gy <= region.y + region.h - 24; gy += 56) {
+          for (let gx = region.x + 34; gx <= region.x + region.w - 24; gx += 56) {
+            elements.push({
+              id: `game-b-${gx}-${gy}`, kind: "times",
+              x: gx, y: gy, size: 6,
+              color: "rgba(126,166,255,.3)", lineWidth: 1,
+            });
+          }
+        }
+        elements.push(mkText("game-b-label", "匀强磁场 B ⊗", region.x + region.w / 2, region.y + 18, "#7ea6ff", {
+          weight: 40, w: 100, h: 14,
+        }));
+      }
+    }
+
+    // 起点 A 与目标 B
+    elements.push({
+      id: "game-start", kind: "circle",
+      x: level.start.x, y: level.start.y, radius: 5,
+      color: "rgba(99,230,212,.8)", lineWidth: 1.5,
+    });
+    elements.push(mkText("game-start-label", "A", level.start.x, level.start.y - 20, "#63e6d4", {
+      weight: 40, w: 14, h: 14,
+    }));
+    elements.push({ id: "game-target-flag", kind: "flag", x: level.target.x + 2, y: level.target.y - 36 });
+    elements.push({
+      id: "game-target-ring", kind: "circle",
+      x: level.target.x, y: level.target.y, radius: GAME.hitRadius,
+      color: "rgba(243,201,105,.4)", lineWidth: 1.2, dash: [4, 5],
+    });
+    elements.push(mkText("game-target-label", "B", level.target.x, level.target.y - 46, "#f3c969", {
+      weight: 40, w: 14, h: 14,
+    }));
+
+    elements.push(mkText("game-level-name", level.name, 120, 40, "#b8c6d1", {
+      weight: 40, w: 150, h: 16, align: "left",
+    }));
+    elements.push(mkText("game-level-hint", level.hint, 480, 578, "#7f8d9b", {
+      weight: 40, w: 620, h: 14,
+    }));
+    return elements;
   }
 
   function buildStaticGraph() {
@@ -2462,8 +2660,87 @@
     return elements;
   }
 
+  function buildDynamicGame(avoidBase) {
+    const level = GAME_LEVELS[currentGameLevel];
+    const elements = [];
+    const { x: bx, y: by } = gameState.position;
+    const ballBox = { x: bx, y: by, hw: 11, hh: 11 };
+    const targetBox = { x: level.target.x, y: level.target.y, hw: 16, hh: 20 };
+    const avoid = [ballBox, targetBox, ...avoidBase];
+
+    if (gameState.trail.length > 1) {
+      elements.push({
+        id: "game-trail", kind: "polyline",
+        points: gameState.trail.map((p) => ({ x: p.x, y: p.y })),
+        color: "rgba(99,230,212,.5)", lineWidth: 1.8,
+      });
+    }
+    if (solution && solution.trajectory && gameState.status === "flying") {
+      elements.push({
+        id: "game-future", kind: "polyline",
+        points: solution.trajectory.map((p) => ({ x: p.x, y: p.y })),
+        color: "rgba(99,230,212,.32)", lineWidth: 1.4, dash: [5, 6],
+      });
+    }
+
+    // 发射速度 v0(固定,不可调——能调的只有场)
+    const vLen = 56;
+    const vNorm = Math.hypot(level.v0.x, level.v0.y) || 1;
+    elements.push(arrowElement(
+      "game-v0", level.start,
+      level.start.x + (level.v0.x / vNorm) * vLen,
+      level.start.y + (level.v0.y / vNorm) * vLen,
+      "rgba(99,230,212,.6)",
+    ));
+    elements.push(mkText("game-v0-tag", "v₀", level.start.x + (level.v0.x / vNorm) * (vLen + 14),
+      level.start.y + (level.v0.y / vNorm) * (vLen + 14) - 6, "#63e6d4", {
+        weight: 10, w: 16, h: 12, font: FONT_TAG, collide: false,
+      }));
+
+    elements.push({ id: "game-ball", kind: "node", variant: "charge", x: bx, y: by, sign: 1 });
+
+    if (ui.labels.checked) {
+      const eText = `E = ${Number(ui.gameE.value || 0).toFixed(1)}`;
+      const bText = `B = ${Number(ui.gameB.value || 0).toFixed(1)}`;
+      const hasE = level.regions.some((r) => r.type === "E");
+      const hasB = level.regions.some((r) => r.type === "B");
+      if (hasE) {
+        elements.push(mkText("game-label-e", eText, 120, 74, "#f3c969", {
+          weight: 0.12, w: 64, h: 18, boxed: true, avoid,
+        }));
+      }
+      if (hasB) {
+        elements.push(mkText("game-label-b", bText, 120, 100, "#7ea6ff", {
+          weight: 0.12, w: 64, h: 18, boxed: true, avoid,
+        }));
+      }
+    }
+
+    if (gameState.status === "hit") {
+      elements.push({
+        id: "game-hit-panel", kind: "panel",
+        x: WIDTH / 2 - 130, y: HEIGHT / 2 - 40, w: 260, h: 80,
+        fill: "rgba(11,17,23,.9)", stroke: "rgba(243,201,105,.6)",
+      });
+      elements.push({
+        id: "game-hit-text", kind: "text", text: "命中目标!", pinned: true, collide: false,
+        x: WIDTH / 2, y: HEIGHT / 2 - 12, anchor: null,
+        color: "#f3c969", font: "600 22px system-ui, sans-serif",
+        align: "center", baseline: "middle",
+      });
+      elements.push({
+        id: "game-hit-sub", kind: "text",
+        text: currentGameLevel + 1 < GAME_LEVELS.length ? "即将进入下一关…" : "全部通关,循环重玩!", pinned: true, collide: false,
+        x: WIDTH / 2, y: HEIGHT / 2 + 18, anchor: null,
+        color: "#8796a2", font: "12px system-ui, sans-serif",
+        align: "center", baseline: "middle",
+      });
+    }
+    return elements;
+  }
+
   function buildGraphDynamic() {
-    if (!ui.graph.checked || scene === "tower" || scene === "helix") return [];
+    if (!ui.graph.checked || scene === "tower" || scene === "helix" || scene === "game") return [];
     if (scene === "friction") {
       const series = [
         { id: "graph-block", history: frictionState.historyBlock, color: "#63e6d4" },
@@ -2543,6 +2820,7 @@
     spring: buildDynamicSpring,
     collision: buildDynamicCollision,
     helix: buildDynamicHelix,
+    game: buildDynamicGame,
     tower: buildDynamicTower,
   };
   const STATIC_BUILDERS = {
@@ -2555,6 +2833,7 @@
     spring: buildStaticSpring,
     collision: buildStaticCollision,
     helix: buildStaticHelix,
+    game: buildStaticGame,
     tower: buildStaticTower,
   };
 
@@ -2566,11 +2845,11 @@
   }
 
   function getStaticScene() {
-    const variant = scene === "induction" ? `${ui.force.value}|${ui.switchInput.checked ? 1 : 0}` : "";
+    const variant = scene === "induction" ? `${ui.force.value}|${ui.switchInput.checked ? 1 : 0}` : scene === "game" ? String(currentGameLevel) : "";
     const key = `${scene}|${ui.graph.checked ? 1 : 0}|${variant}`;
     if (staticCache.key === key && staticCache.result) return staticCache.result;
     const elements = STATIC_BUILDERS[scene]();
-    if (ui.graph.checked && scene !== "tower" && scene !== "helix") elements.push(...buildStaticGraph());
+    if (ui.graph.checked && scene !== "tower" && scene !== "helix" && scene !== "game") elements.push(...buildStaticGraph());
     const result = solveScene(elements, { width: WIDTH, height: HEIGHT, margin: 6 }, null);
     staticCache = { key, result };
     return result;
@@ -2895,6 +3174,7 @@
       else if (scene === "spring") stepSpring(dt);
       else if (scene === "collision") stepCollision(dt);
       else if (scene === "helix") stepHelix(dt);
+      else if (scene === "game") stepGame(dt);
       else stepFriction(dt);
       if (solveMs > 0) ui.solveTime.textContent = `${solveMs.toFixed(1)} ms / solve`;
     }
@@ -2949,6 +3229,16 @@
     warmCollision = null;
     solution = null;
     dynamicWarm = null;
+    render();
+  });
+  ui.gameE.addEventListener("input", () => {
+    ui.gameEValue.value = Number(ui.gameE.value).toFixed(1);
+    warmGame = null;
+    render();
+  });
+  ui.gameB.addEventListener("input", () => {
+    ui.gameBValue.value = Number(ui.gameB.value).toFixed(1);
+    warmGame = null;
     render();
   });
   ui.mu.addEventListener("input", () => {

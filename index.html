@@ -63,6 +63,7 @@
             <button class="scene-tab" type="button" role="tab" aria-selected="false" data-scene="spring">弹簧振子</button>
             <button class="scene-tab" type="button" role="tab" aria-selected="false" data-scene="collision">弹性碰撞</button>
             <button class="scene-tab" type="button" role="tab" aria-selected="false" data-scene="helix">螺旋运动 3D</button>
+            <button class="scene-tab" type="button" role="tab" aria-selected="false" data-scene="game">搬运挑战</button>
             <button class="scene-tab" type="button" role="tab" aria-selected="false" data-scene="tower">物理塔防</button>
           </div>
           <p class="section-copy" id="sceneCopy"></p>
@@ -109,6 +110,14 @@
           <label class="range-control" for="massRatioInput" data-scenes="collision">
             <span>碰撞质量比 m₂/m₁ <output id="massRatioValue">1.50</output></span>
             <input id="massRatioInput" type="range" min="0.5" max="3" step="0.25" value="1.5">
+          </label>
+          <label class="range-control" for="gameEInput" data-scenes="game">
+            <span>电场强度 E <output id="gameEValue">4.0</output></span>
+            <input id="gameEInput" type="range" min="0" max="10" step="0.5" value="4">
+          </label>
+          <label class="range-control" for="gameBInput" data-scenes="game">
+            <span>磁感应强度 B <output id="gameBValue">1.0</output></span>
+            <input id="gameBInput" type="range" min="-3" max="3" step="0.1" value="1">
           </label>
           <label class="toggle-control" for="vectorsInput" data-scenes="all">
             <span><strong>显示矢量</strong><small>速度、加速度与向心方向</small></span>

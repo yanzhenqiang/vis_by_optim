@@ -1493,6 +1493,119 @@
     }
   }
 
+  // Charged particle through piecewise-constant E and B regions (the A→B
+  // courier game). The only objective per step is Newton's law:
+  //   m·dv/dt − q·(E + v×B) = 0
+  // Region membership is evaluated at the positions the current variables
+  // predict; forces are constant inside a region, so no position gradients
+  // are needed. The curved path emerges — it is never planned.
+  class ChargeSolver {
+    constructor({ horizon = 16, timeStep = 0.05 } = {}) {
+      this.horizon = horizon;
+      this.timeStep = timeStep;
+      this.optimizer = new AdamOptimizer({ iterations: 60, learningRate: 0.4 });
+    }
+
+    solve(state, params, warmStart) {
+      const horizon = this.horizon;
+      const dt = this.timeStep;
+      const mass = params.mass ?? 1;
+      const charge = params.charge ?? 1;
+      const regions = params.regions || [];
+
+      const fieldAt = (x, y) => {
+        let ex = 0;
+        let ey = 0;
+        let bz = 0;
+        for (const region of regions) {
+          if (x < region.x || x > region.x + region.w
+            || y < region.y || y > region.y + region.h) continue;
+          if (region.type === "E") {
+            ex += (region.dirX ?? 0) * region.strength;
+            ey += (region.dirY ?? 0) * region.strength;
+          } else if (region.type === "B") {
+            bz += region.strength;
+          }
+        }
+        return { ex, ey, bz };
+      };
+
+      // Seed by explicit Euler with the actual forces — the optimizer only
+      // polishes region-boundary steps.
+      const initial = new Float64Array(horizon * 2);
+      {
+        let sx = state.position.x;
+        let sy = state.position.y;
+        let svx = state.velocity.x;
+        let svy = state.velocity.y;
+        for (let k = 0; k < horizon; k += 1) {
+          const f = fieldAt(sx, sy);
+          const fx = charge * (f.ex + svy * f.bz);
+          const fy = charge * (f.ey - svx * f.bz);
+          svx += (fx / mass) * dt;
+          svy += (fy / mass) * dt;
+          sx += svx * dt;
+          sy += svy * dt;
+          initial[k * 2] = svx;
+          initial[k * 2 + 1] = svy;
+        }
+      }
+      if (warmStart && warmStart.length === horizon * 2 && Number.isFinite(warmStart[0])) {
+        initial.set(warmStart);
+      }
+
+      const evaluate = (variables, gradient) => {
+        const parts = { newton: 0 };
+        let px = state.position.x;
+        let py = state.position.y;
+        for (let k = 0; k < horizon; k += 1) {
+          const index = k * 2;
+          const vx = variables[index];
+          const vy = variables[index + 1];
+          const previousX = k === 0 ? state.velocity.x : variables[index - 2];
+          const previousY = k === 0 ? state.velocity.y : variables[index - 1];
+
+          px += vx * dt;
+          py += vy * dt;
+          const f = fieldAt(px, py);
+
+          // v×B with B out of page: (vy·B, −vx·B)
+          const forceX = charge * (f.ex + vy * f.bz);
+          const forceY = charge * (f.ey - vx * f.bz);
+          const resX = mass * (vx - previousX) / dt - forceX;
+          const resY = mass * (vy - previousY) / dt - forceY;
+          parts.newton += resX * resX + resY * resY;
+
+          gradient[index] += 2 * resX * mass / dt + 2 * resY * charge * f.bz;
+          gradient[index + 1] += 2 * resY * mass / dt - 2 * resX * charge * f.bz;
+          if (k > 0) {
+            gradient[index - 2] -= 2 * resX * mass / dt;
+            gradient[index - 1] -= 2 * resY * mass / dt;
+          }
+        }
+        return { total: parts.newton, parts };
+      };
+
+      const project = (variables) => {
+        for (let index = 0; index < variables.length; index += 1) {
+          variables[index] = clamp(variables[index], -2000, 2000);
+        }
+      };
+
+      project(initial);
+      const result = this.optimizer.solve(initial, evaluate, project);
+      const trajectory = [{ x: state.position.x, y: state.position.y }];
+      let x = state.position.x;
+      let y = state.position.y;
+      for (let k = 0; k < horizon; k += 1) {
+        x += result.x[k * 2] * dt;
+        y += result.x[k * 2 + 1] * dt;
+        trajectory.push({ x, y });
+      }
+      return { ...result, trajectory };
+    }
+  }
+
   function solveScene(elements, options = {}, warmStart) {
     const width = options.width ?? 960;
     const height = options.height ?? 600;
@@ -1628,6 +1741,6 @@
   window.OptiEngine = {
     AdamOptimizer, MotionProblem, optimizeLayout, optimizePickup, optimizeLabels,
     AccelSolver, OrbitSolver, LorentzSolver, FrictionSolver, InductionSolver,
-    ProjectileSolver, SpringSolver, CollisionSolver, HelixSolver, solveScene,
+    ProjectileSolver, SpringSolver, CollisionSolver, HelixSolver, ChargeSolver, solveScene,
   };
 })();
