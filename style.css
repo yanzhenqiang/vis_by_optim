@@ -134,9 +134,9 @@ input[type="range"]::-moz-range-thumb { width: 7px; height: 7px; border: 3px sol
 .scope-ok { color: var(--cyan); background: var(--cyan-soft); }
 .scope-fixed { color: #7f8d9b; background: rgba(127, 141, 155, .08); }
 
-.scene-strip { margin-top: 18px; overflow-x: auto; scrollbar-width: thin; }
-.scene-tabs { display: flex; gap: 8px; width: max-content; min-width: 100%; }
-.scene-tab { padding: 8px 14px; border: 1px solid var(--line); background: transparent; color: var(--muted); font-size: 10px; white-space: nowrap; cursor: pointer; transition: border-color .18s, background .18s, color .18s; }
+.scene-strip { margin-top: 18px; }
+.scene-tabs { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 8px; }
+.scene-tab { padding: 9px 6px; border: 1px solid var(--line); background: transparent; color: var(--muted); font-size: 10px; cursor: pointer; transition: border-color .18s, background .18s, color .18s; }
 .scene-tab:hover { border-color: #5d6c79; color: var(--text); }
 .scene-tab.is-active { border-color: var(--cyan); background: var(--cyan-soft); color: var(--cyan); }
 
