@@ -22,3 +22,6 @@ npm-debug.log*
 
 # Trae local state
 .trae/
+
+# Local git credentials (never commit)
+.git-credentials

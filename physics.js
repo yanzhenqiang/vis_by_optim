@@ -63,6 +63,13 @@
     mass: 1, capacitance: 2, field: 1, length: 1, resistance: 1,
   };
 
+  const TD = {
+    laneY: 486, startX: 66, baseX: 900, enemyR: 15,
+    baseHp: 5, towerR: 16, launchSpeed: 560, gravity: 420,
+    spawnInterval: 1.45, fireInterval: 0.95, maxTowers: 4,
+    defaultTowers: [{ x: 236, y: 372 }, { x: 704, y: 372 }],
+  };
+
   const FONT_SMALL = "9px ui-monospace, SFMono-Regular, Consolas, monospace";
   const FONT_TAG = "10px ui-monospace, SFMono-Regular, Consolas, monospace";
 
@@ -132,6 +139,19 @@
         ["安培力", "FA", "N"], ["终端速度", "v0", "m/s"], ["外力功率", "PF", "W"], ["电阻功率", "PR", "W"],
       ],
     },
+    tower: {
+      title: "物理塔防 · 抛体拦截",
+      caption: "PHYSICS TOWER DEFENSE",
+      copy: "敌人沿地面推进，炮塔用抛体运动拦截：发射速率固定，只解一个时间 t，让抛物线正好落在移动目标上。✦ 点击画布空地可加一座炮塔（最多 4 座）。",
+      formula: "x(t) = x₀ + vₓt<br>y(t) = y₀ + v_y t − ½gt²<br>vₓ² + v_y² = v₀²",
+      keys: [["motion", "抛体运动"], ["constraint", "命中约束"], ["plan", "拦截时间"]],
+      energies: [["spawn", "出战"], ["hit", "命中"], ["miss", "落空"]],
+      energyScale: 30,
+      readouts: [
+        ["时间", "t", "s"], ["波次", "wave", ""], ["敌人", "n", "个"], ["基地", "hp", ""],
+        ["发射", "shots", "发"], ["命中", "hits", "次"], ["命中率", "acc", "%"], ["重力", "g", "px/s²"],
+      ],
+    },
   };
 
   const accelSolver = new AccelSolver({ horizon: 10, timeStep: 0.05 });
@@ -146,6 +166,7 @@
   let fieldState = null;
   let frictionState = null;
   let inductionState = null;
+  let towerState = null;
   let warmAccel = null;
   let warmOrbit = null;
   let warmField = null;
@@ -261,6 +282,125 @@
   const graphY = (v) => GRAPH.y + GRAPH.h - (v / graphValueMax()) * GRAPH.h;
   const labelWidth = (text) => Math.max(38, text.length * 6 + 14);
 
+  function createTowerState() {
+    return {
+      t: 0,
+      wave: 1,
+      baseHp: TD.baseHp,
+      enemies: [],
+      projectiles: [],
+      towers: TD.defaultTowers.map((point) => ({ x: point.x, y: point.y, cooldown: 0.5 })),
+      spawnTimer: 0.5,
+      spawned: 0,
+      shots: 0,
+      hits: 0,
+      aim: null,
+    };
+  }
+
+  // 已知发射速率与重力，解一个时间 t，使抛体在 t 时刻恰好到达目标预测位置
+  function towerRequiredSpeed(tower, enemy, t) {
+    const targetX = enemy.x + enemy.speed * t;
+    const vx = (targetX - tower.x) / t;
+    const vy = (enemy.y - (tower.y - 6) + 0.5 * TD.gravity * t * t) / t;
+    return { vx, vy, speed: Math.hypot(vx, vy) };
+  }
+
+  function towerAim(tower, enemy) {
+    let best = null;
+    for (let t = 0.18; t <= 2.0; t += 0.005) {
+      const solution = towerRequiredSpeed(tower, enemy, t);
+      const err = Math.abs(solution.speed - TD.launchSpeed);
+      if (!best || err < best.err) best = { err, vx: solution.vx, vy: solution.vy };
+      if (err < 0.2) break;
+    }
+    if (!best || best.err > 3) return null;
+    return { vx: best.vx, vy: best.vy };
+  }
+
+  function stepTower(dt) {
+    const state = towerState;
+    state.t += dt;
+
+    state.spawnTimer -= dt;
+    if (state.spawnTimer <= 0) {
+      state.enemies.push({ x: TD.startX, y: TD.laneY, hp: 3, speed: 40 + state.wave * 3 });
+      state.spawned += 1;
+      if (state.spawned % 5 === 0) state.wave += 1;
+      state.spawnTimer = TD.spawnInterval;
+    }
+
+    for (const enemy of state.enemies) enemy.x += enemy.speed * dt;
+    for (let i = state.enemies.length - 1; i >= 0; i -= 1) {
+      if (state.enemies[i].x >= TD.baseX - 8) {
+        state.enemies.splice(i, 1);
+        state.baseHp -= 1;
+      }
+    }
+    if (state.baseHp <= 0) {
+      const wave = state.wave;
+      towerState = createTowerState();
+      towerState.wave = wave;
+      return;
+    }
+
+    state.aim = null;
+    const claimed = new Set();
+    for (const shot of state.projectiles) {
+      if (shot.target) claimed.add(shot.target);
+    }
+    for (const tower of state.towers) {
+      tower.cooldown -= dt;
+      if (tower.cooldown > 0) continue;
+      let target = null;
+      for (const enemy of state.enemies) {
+        if (claimed.has(enemy)) continue;
+        if (!target || enemy.x > target.x) target = enemy;
+      }
+      if (!target) continue;
+      const shot = towerAim(tower, target);
+      if (!shot) continue;
+      state.projectiles.push({
+        x: tower.x, y: tower.y - 6, vx: shot.vx, vy: shot.vy, trail: [], life: 0, target,
+      });
+      claimed.add(target);
+      tower.cooldown = TD.fireInterval;
+      state.shots += 1;
+      if (!state.aim) state.aim = { tower, vx: shot.vx, vy: shot.vy };
+    }
+
+    for (let i = state.projectiles.length - 1; i >= 0; i -= 1) {
+      const shot = state.projectiles[i];
+      shot.vy += TD.gravity * dt;
+      shot.x += shot.vx * dt;
+      shot.y += shot.vy * dt;
+      shot.life += dt;
+      shot.trail.push({ x: shot.x, y: shot.y });
+      if (shot.trail.length > 16) shot.trail.shift();
+
+      let hit = false;
+      for (let j = state.enemies.length - 1; j >= 0; j -= 1) {
+        const enemy = state.enemies[j];
+        if (Math.hypot(enemy.x - shot.x, enemy.y - shot.y) <= TD.enemyR + 3) {
+          enemy.hp -= 1;
+          state.hits += 1;
+          if (enemy.hp <= 0) state.enemies.splice(j, 1);
+          hit = true;
+          break;
+        }
+      }
+      if (hit || shot.life > 3 || shot.y > HEIGHT + 60) state.projectiles.splice(i, 1);
+    }
+
+    solution = {
+      parts: {
+        spawn: state.spawned,
+        hit: state.hits,
+        miss: Math.max(0, state.shots - state.hits),
+      },
+    };
+  }
+
   function resetStates() {
     CIRCLE.radius = 170;
     CIRCLE.meters = 2.5;
@@ -277,6 +417,7 @@
     fieldState = createFieldState();
     frictionState = createFrictionState();
     inductionState = createInductionState();
+    towerState = createTowerState();
     warmAccel = null;
     warmOrbit = null;
     warmField = null;
@@ -831,6 +972,103 @@
     }));
     elements.push(mkText("induction-field-title", "B ⊗ 垂直纸面向里", 776, 276, "#7ea6ff", {
       weight: 60, w: 118, h: 14,
+    }));
+    return elements;
+  }
+
+  function buildStaticTower() {
+    const elements = [];
+    elements.push({
+      id: "td-lane", kind: "line",
+      points: [{ x: TD.startX - 28, y: TD.laneY }, { x: TD.baseX - 6, y: TD.laneY }],
+      color: "#26333e", lineWidth: 24,
+    });
+    elements.push({
+      id: "td-lane-edge", kind: "line",
+      points: [{ x: TD.startX - 28, y: TD.laneY - 12 }, { x: TD.baseX - 6, y: TD.laneY - 12 }],
+      color: "#3b4c5a", lineWidth: 1.2,
+    });
+    elements.push({
+      id: "td-base", kind: "rect",
+      x: TD.baseX - 6, y: TD.laneY - 62, w: 26, h: 62,
+      fill: "rgba(243,201,105,.14)", stroke: "#f3c969", lineWidth: 1.6,
+    });
+    elements.push(mkText("td-base-label", "BASE", TD.baseX + 7, TD.laneY - 76, "#f3c969", {
+      w: 36, h: 14, font: FONT_TAG, collide: false, weight: 6,
+    }));
+    elements.push(mkText("td-hint", "点击空地放置炮塔 · 弹道受重力 g", WIDTH / 2, 62, "#8796a2", {
+      w: 230, h: 16, font: FONT_TAG, collide: false, weight: 4,
+    }));
+    return elements;
+  }
+
+  function buildDynamicTower(avoidBase) {
+    const state = towerState;
+    const elements = [];
+
+    if (state.aim && ui.vectors.checked) {
+      const points = [];
+      let x = state.aim.tower.x;
+      let y = state.aim.tower.y - 6;
+      let vy = state.aim.vy;
+      const vx = state.aim.vx;
+      for (let k = 0; k < 110; k += 1) {
+        points.push({ x, y });
+        vy += TD.gravity * 0.02;
+        x += vx * 0.02;
+        y += vy * 0.02;
+        if (y > TD.laneY + 24) break;
+      }
+      if (points.length > 1) {
+        elements.push({
+          id: "td-preview", kind: "polyline", points,
+          color: "rgba(99,230,212,.26)", lineWidth: 1.3, dash: [4, 5],
+        });
+      }
+    }
+
+    state.enemies.forEach((enemy, index) => {
+      elements.push({
+        id: `td-enemy-${index}`, kind: "rect",
+        x: enemy.x - TD.enemyR, y: enemy.y - TD.enemyR,
+        w: TD.enemyR * 2, h: TD.enemyR * 2,
+        fill: "rgba(255,120,109,.2)", stroke: "#ff786d", lineWidth: 1.6,
+      });
+      elements.push({
+        id: `td-hp-${index}`, kind: "rect",
+        x: enemy.x - TD.enemyR, y: enemy.y - TD.enemyR - 8,
+        w: Math.max(2, TD.enemyR * 2 * Math.max(0, enemy.hp) / 3), h: 3,
+        fill: "#ff786d", stroke: "rgba(0,0,0,0)", lineWidth: 0,
+      });
+    });
+
+    state.towers.forEach((tower, index) => {
+      elements.push({
+        id: `td-tower-${index}`, kind: "circle",
+        x: tower.x, y: tower.y - 10, radius: TD.towerR,
+        fill: "rgba(99,230,212,.14)", stroke: "#63e6d4", lineWidth: 2,
+      });
+      elements.push({
+        id: `td-tower-core-${index}`, kind: "dot",
+        x: tower.x, y: tower.y - 10, radius: 4, color: "#63e6d4",
+      });
+    });
+
+    state.projectiles.forEach((shot, index) => {
+      if (shot.trail.length > 1) {
+        elements.push({
+          id: `td-trail-${index}`, kind: "polyline", points: shot.trail,
+          color: "rgba(243,201,105,.4)", lineWidth: 1.4,
+        });
+      }
+      elements.push({
+        id: `td-shot-${index}`, kind: "dot",
+        x: shot.x, y: shot.y, radius: 3.4, color: "#f3c969",
+      });
+    });
+
+    elements.push(mkText("td-wave", `WAVE ${state.wave} · HP ${Math.max(0, state.baseHp)}/${TD.baseHp}`, 150, 92, "#b8c6d1", {
+      w: 148, h: 16, font: FONT_TAG, collide: false, weight: 6,
     }));
     return elements;
   }
@@ -1412,7 +1650,7 @@
   }
 
   function buildGraphDynamic() {
-    if (!ui.graph.checked) return [];
+    if (!ui.graph.checked || scene === "tower") return [];
     if (scene === "friction") {
       const series = [
         { id: "graph-block", history: frictionState.historyBlock, color: "#63e6d4" },
@@ -1465,6 +1703,7 @@
     field: buildDynamicField,
     friction: buildDynamicFriction,
     induction: buildDynamicInduction,
+    tower: buildDynamicTower,
   };
   const STATIC_BUILDERS = {
     accel: buildStaticAccel,
@@ -1472,6 +1711,7 @@
     field: buildStaticField,
     friction: buildStaticFriction,
     induction: buildStaticInduction,
+    tower: buildStaticTower,
   };
 
   function buildDynamicScene() {
@@ -1486,7 +1726,7 @@
     const key = `${scene}|${ui.graph.checked ? 1 : 0}|${variant}`;
     if (staticCache.key === key && staticCache.result) return staticCache.result;
     const elements = STATIC_BUILDERS[scene]();
-    if (ui.graph.checked) elements.push(...buildStaticGraph());
+    if (ui.graph.checked && scene !== "tower") elements.push(...buildStaticGraph());
     const result = solveScene(elements, { width: WIDTH, height: HEIGHT, margin: 6 }, null);
     staticCache = { key, result };
     return result;
@@ -1588,6 +1828,16 @@
       set("v0", terminal === null ? "∞" : terminal.toFixed(2));
       set("PF", inductionState.powerF.toFixed(2));
       set("PR", inductionState.powerR.toFixed(2));
+    } else if (scene === "tower") {
+      const state = towerState;
+      set("t", state.t.toFixed(2));
+      set("wave", String(state.wave));
+      set("n", String(state.enemies.length));
+      set("hp", String(Math.max(0, state.baseHp)));
+      set("shots", String(state.shots));
+      set("hits", String(state.hits));
+      set("acc", state.shots > 0 ? (state.hits / state.shots * 100).toFixed(0) : "—");
+      set("g", String(TD.gravity));
     } else {
       set("t", frictionState.t.toFixed(2));
       set("v1", frictionState.velocityBlock.toFixed(2));
@@ -1886,6 +2136,7 @@
       else if (scene === "orbit") stepOrbit(dt);
       else if (scene === "field") stepField(dt);
       else if (scene === "induction") stepInduction(dt);
+      else if (scene === "tower") stepTower(dt);
       else stepFriction(dt);
       updateEnergy(solution ? solution.parts || {} : {});
       updateReadouts(false);
@@ -2025,6 +2276,18 @@
   canvas.addEventListener("pointerdown", (event) => {
     if (event.pointerType === "mouse" && event.button !== 0) return;
     const point = canvasPoint(event);
+    if (scene === "tower") {
+      const state = towerState;
+      const roomy = point.y > 120 && point.y < TD.laneY - 96 && point.x > 96 && point.x < 860;
+      const clear = state.towers.every((tower) => Math.hypot(tower.x - point.x, tower.y - point.y) > 42);
+      if (roomy && clear && state.towers.length < TD.maxTowers) {
+        state.towers.push({ x: point.x, y: point.y, cooldown: 0.25 });
+        dynamicWarm = null;
+        render();
+      }
+      event.preventDefault();
+      return;
+    }
     const handle = findInteractiveHandle(point);
     if (!handle) return;
     if (handle === "orbit-radius") {
