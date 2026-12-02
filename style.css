@@ -82,10 +82,9 @@ kbd { padding: 2px 4px; border: 1px solid #35424e; border-bottom-width: 2px; bac
 .section-title > span { color: var(--cyan); font: 9px ui-monospace, SFMono-Regular, Consolas, monospace; }
 .section-title h2 { margin: 0; font-size: 12px; font-weight: 600; letter-spacing: .04em; }
 .section-copy { margin: 0 0 15px; color: var(--muted); font-size: 11px; line-height: 1.65; }
-.formula { padding: 14px; border: 1px solid #2b3843; background: #0c1218; color: #b8c6d1; font: 11px/1.8 ui-monospace, SFMono-Regular, Consolas, monospace; }
+.formula { padding: 14px; border: 1px solid #2b3843; background: #0c1218; color: #b8c6d1; font: 11px/1.8 ui-monospace, SFMono-Regular, Consolas, monospace; overflow-x: auto; }
 .formula .katex-display { margin: 4px 0; }
-.formula .katex { font-size: 13px; color: #d5e1ea; }
-.formula > span { display: block; color: var(--cyan); font-size: 10px; }
+.formula .katex { font-size: 13px; color: #d5e1ea; white-space: nowrap; }
 .formula strong { font-weight: 400; }
 .formula sub { color: var(--muted); }
 .variable-key { display: flex; justify-content: space-between; gap: 5px; margin-top: 11px; color: var(--muted); font-size: 9px; }

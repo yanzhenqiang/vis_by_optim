@@ -70,57 +70,57 @@
 
         <section class="panel-section objective-section">
           <div class="section-title"><span>02</span><h2>运动 = 优化目标</h2></div>
-          <div class="formula"><span>min</span><strong id="formulaText"></strong></div>
+          <div class="formula"><strong id="formulaText"></strong></div>
           <div class="variable-key" id="keyText"></div>
         </section>
 
         <section class="panel-section controls-section">
           <div class="section-title"><span>03</span><h2>控制</h2></div>
-          <label class="range-control" for="scaleInput">
+          <label class="range-control" for="scaleInput" data-scenes="all">
             <span>时间倍率 <output id="scaleValue">1.0×</output></span>
             <input id="scaleInput" type="range" min="0.2" max="2" step="0.1" value="1">
           </label>
-          <label class="range-control" for="fieldInput">
+          <label class="range-control" for="fieldInput" data-scenes="field tower helix">
             <span>磁感应强度 B <output id="fieldValue">1.0×</output></span>
             <input id="fieldInput" type="range" min="0.6" max="2" step="0.1" value="1">
           </label>
-          <label class="toggle-control" for="chargeInput">
+          <label class="toggle-control" for="chargeInput" data-scenes="field helix">
             <span><strong>正电荷</strong><small>关闭则以负电荷反向偏转</small></span>
             <input id="chargeInput" type="checkbox" checked>
             <i aria-hidden="true"></i>
           </label>
-          <label class="range-control" for="muInput">
+          <label class="range-control" for="muInput" data-scenes="friction">
             <span>滑块与木板摩擦系数 μ <output id="muValue">0.20</output></span>
             <input id="muInput" type="range" min="0.1" max="0.5" step="0.05" value="0.2">
           </label>
-          <label class="range-control" for="forceInput">
+          <label class="range-control" for="forceInput" data-scenes="induction">
             <span>恒力 F <output id="forceValue">2.0 N</output></span>
             <input id="forceInput" type="range" min="1" max="4" step="0.5" value="2">
           </label>
-          <label class="toggle-control" for="switchInput">
+          <label class="toggle-control" for="switchInput" data-scenes="induction">
             <span><strong>开关 S 闭合</strong><small>闭合时电容被短路</small></span>
             <input id="switchInput" type="checkbox" checked>
             <i aria-hidden="true"></i>
           </label>
-          <label class="range-control" for="springKInput">
+          <label class="range-control" for="springKInput" data-scenes="spring">
             <span>劲度系数 k <output id="springKValue">1.20</output></span>
             <input id="springKInput" type="range" min="0.4" max="3" step="0.1" value="1.2">
           </label>
-          <label class="range-control" for="massRatioInput">
+          <label class="range-control" for="massRatioInput" data-scenes="collision">
             <span>碰撞质量比 m₂/m₁ <output id="massRatioValue">1.50</output></span>
             <input id="massRatioInput" type="range" min="0.5" max="3" step="0.25" value="1.5">
           </label>
-          <label class="toggle-control" for="vectorsInput">
+          <label class="toggle-control" for="vectorsInput" data-scenes="all">
             <span><strong>显示矢量</strong><small>速度、加速度与向心方向</small></span>
             <input id="vectorsInput" type="checkbox" checked>
             <i aria-hidden="true"></i>
           </label>
-          <label class="toggle-control" for="labelsInput">
+          <label class="toggle-control" for="labelsInput" data-scenes="all">
             <span><strong>显示标注</strong><small>数值标签位置实时求解</small></span>
             <input id="labelsInput" type="checkbox" checked>
             <i aria-hidden="true"></i>
           </label>
-          <label class="toggle-control" for="graphInput">
+          <label class="toggle-control" for="graphInput" data-scenes="accel orbit field friction induction projectile spring collision">
             <span><strong>v–t 图像</strong><small>优化结果应长成一条直线</small></span>
             <input id="graphInput" type="checkbox" checked>
             <i aria-hidden="true"></i>

@@ -129,63 +129,63 @@
       title: "匀变速直线运动",
       caption: "UNIFORM ACCELERATION",
       copy: "小车以 v₀ = 2.0 m/s 出发，加速度 a = 1.5 m/s²。求解器不知道公式，只知道“加速度应当恒定”。",
-      formula: String.raw`\sum_k w_1\left\lVert\frac{v_{k+1}-v_k}{\Delta t}-a_0\right\rVert^2 + w_2\lVert v_k-v_{\mathrm{ref}}\rVert^2 + w_3\cdot\text{越界}`,
+      formula: String.raw`\min\ \sum_k w_1\left\lVert\frac{v_{k+1}-v_k}{\Delta t}-a_0\right\rVert^2 + w_2\lVert v_k-v_{\mathrm{ref}}\rVert^2 + w_3\cdot\text{越界}`,
       keys: [["motion", "加速度项"], ["constraint", "参考速度"], ["behavior", "终点"]],
     },
     orbit: {
       title: "匀速圆周运动",
       caption: "UNIFORM CIRCULAR MOTION",
       copy: "半径 R = 2.5 m，速率 v = 2.0 m/s。目标只有三条：到圆心距离恒定、速率恒定、速度沿切线。✦ 提示：开启“显示矢量”后，拖动半径线中点即可改变 R。",
-      formula: String.raw`\sum_k w_1(\lVert p_k-c\rVert-R)^2 + w_2(\lVert v_k\rVert-v_0)^2 + w_3(v_k\cdot u_r)^2`,
+      formula: String.raw`\min\ \sum_k w_1(\lVert p_k-c\rVert-R)^2 + w_2(\lVert v_k\rVert-v_0)^2 + w_3(v_k\cdot u_r)^2`,
       keys: [["constraint", "圆约束"], ["behavior", "速率"], ["plan", "切向"]],
     },
     field: {
       title: "磁场中的偏转",
       caption: "MAGNETIC DEFLECTION",
       copy: "带电粒子垂直进入匀强磁场。求解器只知道：速度每一步都要绕固定角度旋转，速率保持不变；离场后不再受力。",
-      formula: String.raw`\sum_k w_1\lVert v_{k+1}-R(\Delta\theta)\,v_k\rVert^2 + w_2(\lVert v_k\rVert-v_0)^2`,
+      formula: String.raw`\min\ \sum_k w_1\lVert v_{k+1}-R(\Delta\theta)\,v_k\rVert^2 + w_2(\lVert v_k\rVert-v_0)^2`,
       keys: [["constraint", "速度旋转"], ["behavior", "速率不变"], ["plan", "离场匀速"]],
     },
     friction: {
       title: "木板与滑块的摩擦",
       caption: "TWO-BODY FRICTION",
       copy: "滑块以 v₀ 滑上木板，木板放在光滑地面上。两者之间的摩擦力总与相对滑动反向；求解器不解共同速度，只让两个受力残差尽可能小。✦ 提示：开启“显示矢量”后可直接拖拽滑块上的蓝色手柄，给滑块施加水平外力，观察摩擦力如何随之改变。",
-      formula: String.raw`\sum_k \lVert m_1 a_1-f_k-F_{\mathrm{ext}}\rVert^2 + \lVert m_2 a_2+f_k\rVert^2 \\ f_k=-\mu m_1 g\tanh\frac{v_1-v_2}{\varepsilon}`,
+      formula: String.raw`\min\ \sum_k \lVert m_1 a_1-f_k-F_{\mathrm{ext}}\rVert^2 + \lVert m_2 a_2+f_k\rVert^2 \\ f_k=-\mu m_1 g\tanh\frac{v_1-v_2}{\varepsilon}`,
       keys: [["motion", "滑块受力"], ["constraint", "木板受力"], ["behavior", "摩擦方向"]],
     },
     induction: {
       title: "电磁感应 · 2024 全国甲卷 12 题",
       caption: "ELECTROMAGNETIC INDUCTION",
       copy: "金属棒在恒力 F 下切割磁感线：安培力随速度增大，合力最终归零。求解器不知道 v₀ = FR/(B²L²)，只知道每一步“力 = ma”和回路的残差要最小。断开 S 后电容串入回路，棒将一直加速。✦ 提示：开启“显示矢量”后可直接拖拽左侧力箭头的小手柄改变 F。",
-      formula: String.raw`\text{S 闭合：}\ \sum_k \left\lVert m a_k-\left(F-\frac{B^2L^2 v_k}{R}\right)\right\rVert^2 \\ \text{S 断开：}\ \sum_k \left[\text{力残差}^2 + 0.3\left(R\dot I_k+\frac{I_k}{C}-BL\,a_k\right)^2\right]`,
+      formula: String.raw`\min\ \text{S 闭合：}\ \sum_k \left\lVert m a_k-\left(F-\frac{B^2L^2 v_k}{R}\right)\right\rVert^2 \\ \text{S 断开：}\ \sum_k \left[\text{力残差}^2 + 0.3\left(R\dot I_k+\frac{I_k}{C}-BL\,a_k\right)^2\right]`,
       keys: [["motion", "恒力 F"], ["constraint", "安培阻力"], ["behavior", "电容充电"]],
     },
     projectile: {
       title: "斜抛运动",
       caption: "PROJECTILE MOTION",
       copy: "小球以 v₀ 斜向上抛出。求解器只知道两条：水平方向加速度为零，竖直方向加速度恒为 g 向下。抛物线、射程、最高点，全都是这两条目标的优化结果。✦ 提示：开启“显示矢量”后拖拽蓝色速度箭头的手柄，可改变初速度的大小与方向。",
-      formula: String.raw`\sum_k w_1\left\lVert\frac{v_{k+1,x}-v_{k,x}}{\Delta t}\right\rVert^2 + w_2\left\lVert\frac{v_{k+1,y}-v_{k,y}}{\Delta t}+g\right\rVert^2`,
+      formula: String.raw`\min\ \sum_k w_1\left\lVert\frac{v_{k+1,x}-v_{k,x}}{\Delta t}\right\rVert^2 + w_2\left\lVert\frac{v_{k+1,y}-v_{k,y}}{\Delta t}+g\right\rVert^2`,
       keys: [["motion", "水平匀速"], ["constraint", "竖直匀加速"], ["plan", "抛物线"]],
     },
     spring: {
       title: "弹簧振子 · 简谐振动",
       caption: "SIMPLE HARMONIC MOTION",
       copy: "振子拴在弹簧上，拉开后松手。求解器只知道：加速度总与位移成正比、方向相反（a = −(k/m)x），而位移又由速度积分而来。正弦曲线从未出现，它只是这条回复力目标的解。",
-      formula: String.raw`\sum_k w_1\left\lVert\frac{v_{k+1}-v_k}{\Delta t}+\frac{k}{m}x_k\right\rVert^2,\quad x_k=\int v\,\mathrm{d}t`,
+      formula: String.raw`\min\ \sum_k w_1\left\lVert\frac{v_{k+1}-v_k}{\Delta t}+\frac{k}{m}x_k\right\rVert^2,\quad x_k=\int v\,\mathrm{d}t`,
       keys: [["motion", "回复力"], ["constraint", "位移反馈"], ["plan", "正弦曲线"]],
     },
     collision: {
       title: "弹性碰撞 · 动量与动能",
       caption: "ELASTIC COLLISION",
       copy: "光滑轨道上，滑块 1 以 v₁ 撞向静止的滑块 2。没有任何碰撞分支：求解器只知道接触处有排斥力，且力总是成对反向。盯住右侧测量值——动量 P 与动能 K 全程不变，但它们是接触力的涌现结果，不是输入目标。",
-      formula: String.raw`\sum_k \lVert m_1 a_1+F_c\rVert^2 + \lVert m_2 a_2-F_c\rVert^2 \\ F_c=k\max(0,\ \text{重叠量})\ \text{（成对反向）}`,
+      formula: String.raw`\min\ \sum_k \lVert m_1 a_1+F_c\rVert^2 + \lVert m_2 a_2-F_c\rVert^2 \\ F_c=k\max(0,\ \text{重叠量})\ \text{（成对反向）}`,
       keys: [["motion", "接触排斥"], ["constraint", "成对反向"], ["behavior", "守恒涌现"]],
     },
     helix: {
       title: "螺旋运动 · 3D 磁场",
       caption: "HELICAL MOTION IN 3D",
       copy: "带电粒子的初速度有沿磁场方向的分量：垂直分量绕 B 旋转，平行分量不受力——两个分量叠加出螺旋线。这是磁场偏转场景的三维版本，用同一个“速度绕轴旋转”目标解出。✦ 拖动画布可旋转视角，B 与电荷符号用右侧面板调节。",
-      formula: String.raw`\sum_k w_1\lVert v_{k+1}-R(\hat B,\Delta\theta)\,v_k\rVert^2 + w_2(\lVert v_k\rVert-v_0)^2`,
+      formula: String.raw`\min\ \sum_k w_1\lVert v_{k+1}-R(\hat B,\Delta\theta)\,v_k\rVert^2 + w_2(\lVert v_k\rVert-v_0)^2`,
       keys: [["constraint", "绕轴旋转"], ["behavior", "速率不变"], ["plan", "螺旋线"]],
     },
     tower: {
@@ -2598,6 +2598,11 @@
     ui.keys.innerHTML = config.keys
       .map(([kind, text]) => `<span><i class="key-${kind === "plan" ? "behavior" : kind}"></i>${text}</span>`)
       .join("");
+    // 控制面板按场景显隐:每个控件声明自己服务哪些场景
+    document.querySelectorAll(".controls-section [data-scenes]").forEach((el) => {
+      const scenes = el.dataset.scenes;
+      el.style.display = scenes === "all" || scenes.split(" ").includes(scene) ? "" : "none";
+    });
   }
 
   function updateInterface() {
