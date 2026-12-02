@@ -66,6 +66,7 @@ global.document = {
   querySelector: () => fakeElement("live-status"),
 };
 global.window = global;
+global.location = { search: "" };
 global.devicePixelRatio = 1;
 global.addEventListener = () => {};
 let rafCallback = null;
@@ -74,8 +75,9 @@ global.performance = { now: () => simTime };
 
 let simTime = 0;
 
-require("./engine.js");
-require("./physics.js");
+global.katex = { render() {} };
+require("../engine.js");
+require("../physics.js");
 
 const scenes = process.argv[2] ? [process.argv[2]] : sceneNames;
 let failures = 0;

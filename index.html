@@ -5,7 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="用优化目标生成初高中物理场景的动态讲义：匀变速、圆周、磁场偏转、摩擦双体、电磁感应。">
   <title>OptiPlay Physics — 运动即优化</title>
+  <link rel="stylesheet" href="vendor/katex/katex.min.css">
   <link rel="stylesheet" href="style.css?v=8">
+  <script src="vendor/katex/katex.min.js" defer></script>
   <script src="engine.js?v=13" defer></script>
   <script src="physics.js?v=28" defer></script>
 </head>
@@ -72,19 +74,8 @@
           <div class="variable-key" id="keyText"></div>
         </section>
 
-        <section class="panel-section">
-          <div class="section-title"><span>03</span><h2>实时能量分解</h2></div>
-          <div class="energy-list" id="energyList"></div>
-          <p class="layout-readout">标注布局能量 <output id="energyLabels">0.00</output><span>同一求解器</span></p>
-        </section>
-
-        <section class="panel-section">
-          <div class="section-title"><span>04</span><h2>测量值</h2></div>
-          <div class="readout-grid" id="readoutGrid"></div>
-        </section>
-
         <section class="panel-section controls-section">
-          <div class="section-title"><span>05</span><h2>控制</h2></div>
+          <div class="section-title"><span>03</span><h2>控制</h2></div>
           <label class="range-control" for="scaleInput">
             <span>时间倍率 <output id="scaleValue">1.0×</output></span>
             <input id="scaleInput" type="range" min="0.2" max="2" step="0.1" value="1">
@@ -140,13 +131,7 @@
       </aside>
     </main>
 
-    <section class="system-strip" aria-label="物理目标的映射">
-      <article><span>01 / KINEMATICS</span><h2>加速度 = 目标</h2><p>惩罚相邻速度差偏离 a₀，v–t 图自己长成一条直线。</p></article>
-      <article><span>02 / GEOMETRY</span><h2>圆周 = 约束</h2><p>圆心距离恒定、速率恒定、速度无径向分量，轨迹自然成圆。</p></article>
-      <article><span>03 / LAYOUT</span><h2>标注 = 优化</h2><p>箭头、角度、数值标签与图形的关系也交给同一个求解器。</p></article>
-    </section>
-
-    <footer class="page-footer"><span>ZERO DEPENDENCIES · CANVAS 2D · ADAM OPTIMIZER</span><span>没有公式驱动，只有目标函数。</span></footer>
+    <footer class="page-footer"><span>CANVAS 2D · ADAM OPTIMIZER · KATEX</span><span>没有公式驱动，只有目标函数。</span></footer>
   </div>
 </body>
 </html>

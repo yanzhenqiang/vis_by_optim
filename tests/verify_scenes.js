@@ -1,104 +1,69 @@
-// Headless smoke test: mock just enough DOM/Canvas to run every scene's
-// step+solve+build pipeline for a few hundred frames.
+// Solver-level numeric checks against analytic solutions (no DOM needed).
 "use strict";
 
-const registry = new Map();
+global.window = {};
+require("../engine.js");
+const E = window.OptiEngine;
 
-function fakeElement(id) {
-  if (registry.has(id)) return registry.get(id);
-  const el = {
-    id,
-    value: "1",
-    checked: true,
-    textContent: "",
-    innerHTML: "",
-    disabled: false,
-    style: {},
-    classList: { toggle() {}, add() {}, remove() {} },
-    listeners: {},
-    addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); },
-    setAttribute() {},
-    click() { (this.listeners.click || []).forEach((f) => f({ target: this })); },
-  };
-  registry.set(id, el);
-  return el;
+let failures = 0;
+function check(label, actual, expected, tolerance) {
+  const ok = Math.abs(actual - expected) <= tolerance;
+  if (!ok) failures += 1;
+  console.log(`${ok ? "ok  " : "FAIL"} ${label}: ${actual.toFixed(3)} (expect ${expected.toFixed(3)} ±${tolerance})`);
 }
 
-// input defaults
-const defaults = {
-  scaleInput: { value: "1" },
-  fieldInput: { value: "1" },
-  muInput: { value: "0.2" },
-  forceInput: { value: "2" },
-  springKInput: { value: "1.2" },
-  massRatioInput: { value: "1.5" },
-};
-for (const [id, props] of Object.entries(defaults)) Object.assign(fakeElement(id), props);
-
-const ctx = new Proxy({}, {
-  get(target, prop) {
-    if (prop === "canvas") return canvas;
-    if (!(prop in target)) target[prop] = typeof prop === "string" ? () => {} : undefined;
-    return target[prop];
-  },
-  set(target, prop, value) { target[prop] = value; return true; },
-});
-
-const canvas = fakeElement("physicsCanvas");
-canvas.width = 960;
-canvas.height = 600;
-canvas.getContext = () => ctx;
-canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 960, height: 600 });
-canvas.setPointerCapture = () => {};
-canvas.releasePointerCapture = () => {};
-
-const sceneNames = ["accel", "orbit", "field", "friction", "induction",
-  "projectile", "spring", "collision", "helix", "tower"];
-const tabs = sceneNames.map((name) => {
-  const tab = fakeElement(`tab-${name}`);
-  tab.dataset = { scene: name };
-  return tab;
-});
-
-global.document = {
-  getElementById: (id) => fakeElement(id),
-  querySelectorAll: (sel) => (sel === ".scene-tab" ? tabs : []),
-  querySelector: () => fakeElement("live-status"),
-};
-global.window = global;
-global.devicePixelRatio = 1;
-global.addEventListener = () => {};
-let rafCallback = null;
-global.requestAnimationFrame = (cb) => { rafCallback = cb; };
-global.performance = { now: () => simTime };
-
-let simTime = 0;
-
-require("./engine.js");
-require("./physics.js");
-
-
-function run(name, frames) {
-  const tab = tabs.find((t) => t.dataset.scene === name);
-  tab.click();
-  for (let i = 0; i < frames; i += 1) { simTime += 16.7; rafCallback(simTime); }
-  return (k) => fakeElement(`ro-${k}`).innerHTML.replace(/<em>.*<\/em>/, "");
+// spring: x0=1.4, v0=0, k=1.2 → x(t) = 1.4·cos(√1.2·t)
+{
+  const solver = new E.SpringSolver();
+  const r = solver.solve({ x: 1.4, v: 0 }, { stiffness: 1.2, mass: 1 }, null);
+  const omega = Math.sqrt(1.2);
+  check("spring x(0.8s)", r.trajectory[16].x, 1.4 * Math.cos(omega * 0.8), 0.08);
 }
 
-let read = run("spring", 1);
-console.log("spring start   x=", read("x"));
-read = run("spring", 86);
-console.log("spring T/4     x=", read("x"), "(expect ~0)  v=", read("v"), "(expect ~-1.53)");
-read = run("spring", 86);
-console.log("spring T/2     x=", read("x"), "(expect ~-1.4)");
+// projectile: vy decreases by exactly g per second
+{
+  const solver = new E.ProjectileSolver();
+  const r = solver.solve(
+    { position: { x: 0, y: 0 }, velocity: { x: 5.16, y: 7.37 } },
+    { gravity: 9.8 }, null,
+  );
+  check("projectile ay", (r.x[1] - 7.37) / 0.05, -9.8, 0.15);
+  check("projectile ax", (r.x[0] - 5.16) / 0.05, 0, 0.02);
+}
 
-read = run("collision", 300);
-console.log("collision      v1=", read("v1"), "(expect -0.64) v2=", read("v2"), "(expect 2.56)  P=", read("P"), "K=", read("K"));
+// collision: m1=1, m2=1.5 elastic exchange via paired contact force,
+// integrated with the same substepping the page uses
+{
+  const solver = new E.CollisionSolver({});
+  const st = { x1: 1.2, x2: 5.2, v1: 3.2, v2: 0 };
+  let warm = null;
+  const dt = 1 / 60;
+  const sub = dt / 4;
+  for (let f = 0; f < 360; f += 1) {
+    for (let s = 0; s < 4; s += 1) {
+      const r = solver.solve(st, { mass1: 1, mass2: 1.5, minGap: 0.7, stiffness: 260 }, warm);
+      warm = r.x;
+      st.v1 += ((r.x[0] - st.v1) / 0.05) * sub;
+      st.v2 += ((r.x[1] - st.v2) / 0.05) * sub;
+      st.x1 += st.v1 * sub;
+      st.x2 += st.v2 * sub;
+    }
+  }
+  check("collision v1", st.v1, -0.64, 0.1);
+  check("collision v2", st.v2, 2.56, 0.1);
+  check("collision momentum", st.v1 + 1.5 * st.v2, 3.2, 0.1);
+  check("collision kinetic", 0.5 * st.v1 ** 2 + 0.75 * st.v2 ** 2, 5.12, 0.3);
+}
 
-read = run("projectile", 30);
-console.log("projectile     vx=", read("vx"), "(expect 5.16) vy=", read("vy"), "y=", read("y"));
-read = run("projectile", 40);
-console.log("projectile+40  vy=", read("vy"), "y=", read("y"));
+// helix: z advances at v∥, in-plane speed stays v⊥
+{
+  const solver = new E.HelixSolver();
+  const r = solver.solve(
+    { position: { x: 1, y: 0, z: 0 }, velocity: { x: 0, y: 100, z: 80 } },
+    { omega: 1.2 }, null,
+  );
+  check("helix z(0.5s)", r.trajectory[10].z, 40, 0.5);
+  check("helix |v|", Math.hypot(r.x[0], r.x[1], r.x[2]), Math.hypot(100, 80), 1);
+}
 
-read = run("helix", 200);
-console.log("helix          r=", read("r"), "(expect ~1.04) T=", read("T"), "(expect 3.35) v||=", read("vp"));
+process.exit(failures ? 1 : 0);

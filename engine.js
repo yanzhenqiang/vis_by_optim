@@ -1172,9 +1172,9 @@
           initial[index] = warmStart[index];
           initial[index + 1] = warmStart[index + 1];
         } else {
+          guessY -= g * dt;
           initial[index] = guessX;
           initial[index + 1] = guessY;
-          guessY += g * dt;
         }
       }
 

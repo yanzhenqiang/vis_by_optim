@@ -24,9 +24,6 @@
     keys: document.getElementById("keyText"),
     caption: document.getElementById("modeCaption"),
     solveTime: document.getElementById("solveTime"),
-    energyList: document.getElementById("energyList"),
-    energyLabels: document.getElementById("energyLabels"),
-    readouts: document.getElementById("readoutGrid"),
     scale: document.getElementById("scaleInput"),
     scaleValue: document.getElementById("scaleValue"),
     field: document.getElementById("fieldInput"),
@@ -132,131 +129,71 @@
       title: "匀变速直线运动",
       caption: "UNIFORM ACCELERATION",
       copy: "小车以 v₀ = 2.0 m/s 出发，加速度 a = 1.5 m/s²。求解器不知道公式，只知道“加速度应当恒定”。",
-      formula: "Σₖ w₁‖(vₖ₊₁ − vₖ)/Δt − a₀‖²<br>+ w₂‖vₖ − v_ref‖² + w₃·越界",
+      formula: String.raw`\sum_k w_1\left\lVert\frac{v_{k+1}-v_k}{\Delta t}-a_0\right\rVert^2 + w_2\lVert v_k-v_{\mathrm{ref}}\rVert^2 + w_3\cdot\text{越界}`,
       keys: [["motion", "加速度项"], ["constraint", "参考速度"], ["behavior", "终点"]],
-      energies: [["accel", "加速度恒定"], ["track", "参考速度"], ["bound", "终点约束"]],
-      energyScale: 1,
-      readouts: [
-        ["时间", "t", "s"], ["位置", "x", "m"], ["速度", "v", "m/s"], ["加速度", "a", "m/s²"],
-      ],
     },
     orbit: {
       title: "匀速圆周运动",
       caption: "UNIFORM CIRCULAR MOTION",
       copy: "半径 R = 2.5 m，速率 v = 2.0 m/s。目标只有三条：到圆心距离恒定、速率恒定、速度沿切线。✦ 提示：开启“显示矢量”后，拖动半径线中点即可改变 R。",
-      formula: "Σₖ w₁(‖pₖ − c‖ − R)²<br>+ w₂(‖vₖ‖ − v₀)² + w₃(vₖ·u_r)²",
+      formula: String.raw`\sum_k w_1(\lVert p_k-c\rVert-R)^2 + w_2(\lVert v_k\rVert-v_0)^2 + w_3(v_k\cdot u_r)^2`,
       keys: [["constraint", "圆约束"], ["behavior", "速率"], ["plan", "切向"]],
-      energies: [["circle", "圆约束"], ["speed", "速率恒定"], ["tangent", "切向约束"]],
-      energyScale: 40,
-      readouts: [
-        ["时间", "t", "s"], ["角度", "θ", "°"], ["速率", "v", "m/s"],
-        ["角速度", "ω", "rad/s"], ["向心加速度", "ac", "m/s²"], ["圈数", "n", "圈"],
-      ],
     },
     field: {
       title: "磁场中的偏转",
       caption: "MAGNETIC DEFLECTION",
       copy: "带电粒子垂直进入匀强磁场。求解器只知道：速度每一步都要绕固定角度旋转，速率保持不变；离场后不再受力。",
-      formula: "Σₖ w₁‖vₖ₊₁ − R(Δθ)·vₖ‖²<br>+ w₂(‖vₖ‖ − v₀)²",
+      formula: String.raw`\sum_k w_1\lVert v_{k+1}-R(\Delta\theta)\,v_k\rVert^2 + w_2(\lVert v_k\rVert-v_0)^2`,
       keys: [["constraint", "速度旋转"], ["behavior", "速率不变"], ["plan", "离场匀速"]],
-      energies: [["lorentz", "速度旋转"], ["speed", "速率不变"]],
-      energyScale: 1,
-      readouts: [
-        ["时间", "t", "s"], ["速率", "v", "m/s"], ["半径", "r", "m"],
-        ["角速度", "ω", "rad/s"], ["周期", "T", "s"], ["偏转角", "φ", "°"],
-      ],
     },
     friction: {
       title: "木板与滑块的摩擦",
       caption: "TWO-BODY FRICTION",
       copy: "滑块以 v₀ 滑上木板，木板放在光滑地面上。两者之间的摩擦力总与相对滑动反向；求解器不解共同速度，只让两个受力残差尽可能小。✦ 提示：开启“显示矢量”后可直接拖拽滑块上的蓝色手柄，给滑块施加水平外力，观察摩擦力如何随之改变。",
-      formula: "Σₖ ‖m₁a₁ − fₖ − F_ext‖² + ‖m₂a₂ + fₖ‖²<br>fₖ = −μ m₁ g·tanh((v₁ − v₂)/ε)",
+      formula: String.raw`\sum_k \lVert m_1 a_1-f_k-F_{\mathrm{ext}}\rVert^2 + \lVert m_2 a_2+f_k\rVert^2 \\ f_k=-\mu m_1 g\tanh\frac{v_1-v_2}{\varepsilon}`,
       keys: [["motion", "滑块受力"], ["constraint", "木板受力"], ["behavior", "摩擦方向"]],
-      energies: [["block", "滑块残差"], ["board", "木板残差"]],
-      energyScale: 1,
-      readouts: [
-        ["时间", "t", "s"], ["滑块速度", "v1", "m/s"], ["木板速度", "v2", "m/s"],
-        ["相对速度", "vr", "m/s"], ["相对位移", "srel", "m"], ["摩擦力", "f", "N"],
-        ["外力", "Fext", "N"],
-      ],
     },
     induction: {
       title: "电磁感应 · 2024 全国甲卷 12 题",
       caption: "ELECTROMAGNETIC INDUCTION",
       copy: "金属棒在恒力 F 下切割磁感线：安培力随速度增大，合力最终归零。求解器不知道 v₀ = FR/(B²L²)，只知道每一步“力 = ma”和回路的残差要最小。断开 S 后电容串入回路，棒将一直加速。✦ 提示：开启“显示矢量”后可直接拖拽左侧力箭头的小手柄改变 F。",
-      formula: "S 闭合：Σₖ ‖m aₖ − (F − B²L²vₖ/R)‖²<br>S 断开：Σₖ [力残差²<br>+ 0.3·(Rİₖ + Iₖ/C − BL aₖ)²]",
+      formula: String.raw`\text{S 闭合：}\ \sum_k \left\lVert m a_k-\left(F-\frac{B^2L^2 v_k}{R}\right)\right\rVert^2 \\ \text{S 断开：}\ \sum_k \left[\text{力残差}^2 + 0.3\left(R\dot I_k+\frac{I_k}{C}-BL\,a_k\right)^2\right]`,
       keys: [["motion", "恒力 F"], ["constraint", "安培阻力"], ["behavior", "电容充电"]],
-      energies: [["residual", "牛顿定律残差"]],
-      energyScale: 1,
-      readouts: [
-        ["时间", "t", "s"], ["速度", "v", "m/s"], ["加速度", "a", "m/s²"], ["电流", "I", "A"],
-        ["安培力", "FA", "N"], ["终端速度", "v0", "m/s"], ["外力功率", "PF", "W"], ["电阻功率", "PR", "W"],
-      ],
     },
     projectile: {
       title: "斜抛运动",
       caption: "PROJECTILE MOTION",
       copy: "小球以 v₀ 斜向上抛出。求解器只知道两条：水平方向加速度为零，竖直方向加速度恒为 g 向下。抛物线、射程、最高点，全都是这两条目标的优化结果。✦ 提示：开启“显示矢量”后拖拽蓝色速度箭头的手柄，可改变初速度的大小与方向。",
-      formula: "Σₖ w₁‖(vₖ₊₁ₓ − vₖₓ)/Δt‖²<br>+ w₂‖(vₖ₊₁_y − vₖ_y)/Δt + g‖²",
+      formula: String.raw`\sum_k w_1\left\lVert\frac{v_{k+1,x}-v_{k,x}}{\Delta t}\right\rVert^2 + w_2\left\lVert\frac{v_{k+1,y}-v_{k,y}}{\Delta t}+g\right\rVert^2`,
       keys: [["motion", "水平匀速"], ["constraint", "竖直匀加速"], ["plan", "抛物线"]],
-      energies: [["gravity", "加速度目标"]],
-      energyScale: 10,
-      readouts: [
-        ["时间", "t", "s"], ["水平位移", "x", "m"], ["高度", "y", "m"],
-        ["水平速度", "vx", "m/s"], ["竖直速度", "vy", "m/s"], ["速率", "v", "m/s"],
-      ],
     },
     spring: {
       title: "弹簧振子 · 简谐振动",
       caption: "SIMPLE HARMONIC MOTION",
       copy: "振子拴在弹簧上，拉开后松手。求解器只知道：加速度总与位移成正比、方向相反（a = −(k/m)x），而位移又由速度积分而来。正弦曲线从未出现，它只是这条回复力目标的解。",
-      formula: "Σₖ w₁‖(vₖ₊₁ − vₖ)/Δt<br>+ (k/m)·xₖ‖²，xₖ = ∫v dt",
+      formula: String.raw`\sum_k w_1\left\lVert\frac{v_{k+1}-v_k}{\Delta t}+\frac{k}{m}x_k\right\rVert^2,\quad x_k=\int v\,\mathrm{d}t`,
       keys: [["motion", "回复力"], ["constraint", "位移反馈"], ["plan", "正弦曲线"]],
-      energies: [["spring", "回复力残差"]],
-      energyScale: 10,
-      readouts: [
-        ["时间", "t", "s"], ["位移", "x", "m"], ["速度", "v", "m/s"],
-        ["加速度", "a", "m/s²"], ["周期", "T", "s"], ["角频率", "ω", "rad/s"],
-      ],
     },
     collision: {
       title: "弹性碰撞 · 动量与动能",
       caption: "ELASTIC COLLISION",
       copy: "光滑轨道上，滑块 1 以 v₁ 撞向静止的滑块 2。没有任何碰撞分支：求解器只知道接触处有排斥力，且力总是成对反向。盯住右侧测量值——动量 P 与动能 K 全程不变，但它们是接触力的涌现结果，不是输入目标。",
-      formula: "Σₖ ‖m₁a₁ + F_c‖² + ‖m₂a₂ − F_c‖²<br>F_c = k·max(0, 重叠量)，成对反向",
+      formula: String.raw`\sum_k \lVert m_1 a_1+F_c\rVert^2 + \lVert m_2 a_2-F_c\rVert^2 \\ F_c=k\max(0,\ \text{重叠量})\ \text{（成对反向）}`,
       keys: [["motion", "接触排斥"], ["constraint", "成对反向"], ["behavior", "守恒涌现"]],
-      energies: [["body1", "滑块1受力残差"], ["body2", "滑块2受力残差"]],
-      energyScale: 10,
-      readouts: [
-        ["时间", "t", "s"], ["滑块1速度", "v1", "m/s"], ["滑块2速度", "v2", "m/s"],
-        ["总动量", "P", "kg·m/s"], ["总动能", "K", "J"], ["质量比", "mr", "m₂/m₁"],
-      ],
     },
     helix: {
       title: "螺旋运动 · 3D 磁场",
       caption: "HELICAL MOTION IN 3D",
       copy: "带电粒子的初速度有沿磁场方向的分量：垂直分量绕 B 旋转，平行分量不受力——两个分量叠加出螺旋线。这是磁场偏转场景的三维版本，用同一个“速度绕轴旋转”目标解出。✦ 拖动画布可旋转视角，B 与电荷符号用右侧面板调节。",
-      formula: "Σₖ w₁‖vₖ₊₁ − R(B̂, Δθ)·vₖ‖²<br>+ w₂(‖vₖ‖ − v₀)²",
+      formula: String.raw`\sum_k w_1\lVert v_{k+1}-R(\hat B,\Delta\theta)\,v_k\rVert^2 + w_2(\lVert v_k\rVert-v_0)^2`,
       keys: [["constraint", "绕轴旋转"], ["behavior", "速率不变"], ["plan", "螺旋线"]],
-      energies: [["rotate", "速度旋转"], ["speed", "速率不变"]],
-      energyScale: 1,
-      readouts: [
-        ["时间", "t", "s"], ["速率", "v", "m/s"], ["平行分量", "vp", "m/s"],
-        ["垂直分量", "vt", "m/s"], ["半径", "r", "m"], ["周期", "T", "s"], ["圈数", "n", "圈"],
-      ],
     },
     tower: {
       title: "物理塔防 · 抛体拦截",
       caption: "PHYSICS TOWER DEFENSE",
       copy: "敌人沿折线轨道推进，炮塔用抛体运动拦截：发射速率固定，只解一个时间 t，让抛物线正好落在移动目标上。敌人是金属导体，穿过磁场区时受涡流阻尼减速（B 越强减速越快）。✦ 点击空地加塔，拖动炮塔换位置。",
-      formula: "x(t) = x₀ + vₓt<br>y(t) = y₀ + v_y t − ½gt²<br>阻尼：F = −B²L²v/R",
+      formula: String.raw`x(t)=x_0+v_x t,\quad y(t)=y_0+v_y t-\tfrac12 g t^2 \\ \text{阻尼：}\ F=-\frac{B^2L^2 v}{R}`,
       keys: [["motion", "抛体运动"], ["constraint", "命中约束"], ["plan", "拦截时间"]],
-      energies: [["spawn", "出战"], ["hit", "命中"], ["miss", "落空"]],
-      energyScale: 30,
-      readouts: [
-        ["时间", "t", "s"], ["波次", "wave", ""], ["敌人", "n", "个"], ["基地", "hp", ""],
-        ["发射", "shots", "发"], ["命中", "hits", "次"], ["命中率", "acc", "%"], ["重力", "g", "px/s²"],
-      ],
     },
   };
 
@@ -297,7 +234,6 @@
   let frames = 0;
 
   let dynamicWarm = null;
-  let dynamicEnergy = 0;
   let staticCache = { key: "", result: null };
 
   const interaction = {
@@ -654,11 +590,8 @@
     interaction.hover = null;
     solution = null;
     dynamicWarm = null;
-    dynamicEnergy = 0;
     running = true;
     updateInterface();
-    updateEnergy({});
-    updateReadouts(true);
   }
 
   function record(state, value) {
@@ -693,7 +626,6 @@
       accelState.finished = true;
       running = false;
       updateInterface();
-      updateReadouts(true);
     }
   }
 
@@ -2649,10 +2581,7 @@
     const valid = result.positions.every(
       (position) => !position.anchor || (Number.isFinite(position.x) && Number.isFinite(position.y)),
     );
-    if (valid) {
-      dynamicWarm = result.variables;
-      dynamicEnergy = Number.isFinite(result.energy) ? result.energy : 0;
-    }
+    if (valid) dynamicWarm = result.variables;
     return result;
   }
 
@@ -2660,140 +2589,15 @@
   // Rendering reads coordinates only from solved scene elements.
   // ---------------------------------------------------------------------------
 
-  function updateEnergy(parts) {
-    const config = CONFIG[scene];
-    config.energies.forEach(([key]) => {
-      const value = Number(parts[key]) || 0;
-      const output = document.getElementById(`energy-${key}`);
-      const bar = document.getElementById(`bar-${key}`);
-      if (output) output.value = value < 100 ? value.toFixed(2) : value.toFixed(0);
-      if (bar) {
-        const percent = Math.min(100, Math.log1p(value) / Math.log1p(config.energyScale) * 100);
-        bar.style.width = `${percent}%`;
-      }
-    });
-  }
-
   function buildPanels() {
     const config = CONFIG[scene];
     ui.title.textContent = config.title;
     ui.copy.textContent = config.copy;
     ui.caption.textContent = config.caption;
-    ui.formula.innerHTML = config.formula;
+    katex.render(config.formula, ui.formula, { displayMode: true, throwOnError: false });
     ui.keys.innerHTML = config.keys
       .map(([kind, text]) => `<span><i class="key-${kind === "plan" ? "behavior" : kind}"></i>${text}</span>`)
       .join("");
-    ui.energyList.innerHTML = config.energies
-      .map(([key, text]) => `
-        <div class="energy-row" data-energy="${key}">
-          <div><span>${text}</span><output id="energy-${key}">0.00</output></div>
-          <div class="energy-track"><i id="bar-${key}"></i></div>
-        </div>`)
-      .join("");
-    ui.readouts.innerHTML = config.readouts
-      .map(([name, key, unit]) => `
-        <div class="readout">
-          <span>${name}</span>
-          <strong id="ro-${key}">0.00<em>${unit}</em></strong>
-        </div>`)
-      .join("");
-  }
-
-  function updateReadouts(force) {
-    if (!force && frames % 6 !== 0) return;
-    const set = (key, value) => {
-      const node = document.getElementById(`ro-${key}`);
-      if (node) node.innerHTML = `${value}<em>${CONFIG[scene].readouts.find((r) => r[1] === key)[2]}</em>`;
-    };
-    if (scene === "accel") {
-      set("t", accelState.t.toFixed(2));
-      set("x", accelState.x.toFixed(2));
-      set("v", accelState.v.toFixed(2));
-      set("a", accelState.a.toFixed(2));
-    } else if (scene === "orbit") {
-      set("t", orbitState.t.toFixed(2));
-      set("θ", ((((orbitState.theta * 180 / Math.PI) % 360) + 360) % 360).toFixed(1));
-      set("v", (orbitState.speed / PX_PER_M).toFixed(2));
-      set("ω", orbitState.omega.toFixed(2));
-      set("ac", (orbitState.speed * orbitState.speed / (CIRCLE.radius * PX_PER_M)).toFixed(2));
-      set("n", (Math.floor(orbitState.theta / (Math.PI * 2)) + 1).toString());
-    } else if (scene === "field") {
-      const omega = Math.abs(fieldState.omega);
-      set("t", fieldState.t.toFixed(2));
-      set("v", (fieldState.speed / PX_PER_M).toFixed(2));
-      set("r", omega > 1e-3 ? (fieldState.speed / PX_PER_M / omega).toFixed(2) : "∞");
-      set("ω", fieldState.omega.toFixed(2));
-      set("T", omega > 1e-3 ? (2 * Math.PI / omega).toFixed(2) : "∞");
-      set("φ", ((((fieldState.angle * 180 / Math.PI) % 360) + 360) % 360).toFixed(1));
-    } else if (scene === "induction") {
-      const switchClosed = ui.switchInput.checked;
-      const terminal = switchClosed
-        ? Number(ui.force.value || 2) / (
-          INDUCTION.field * INDUCTION.field * INDUCTION.length * INDUCTION.length / INDUCTION.resistance
-        )
-        : null;
-      set("t", inductionState.t.toFixed(2));
-      set("v", inductionState.v.toFixed(2));
-      set("a", inductionState.a.toFixed(2));
-      set("I", inductionState.current.toFixed(2));
-      set("FA", inductionState.ampere.toFixed(2));
-      set("v0", terminal === null ? "∞" : terminal.toFixed(2));
-      set("PF", inductionState.powerF.toFixed(2));
-      set("PR", inductionState.powerR.toFixed(2));
-    } else if (scene === "projectile") {
-      set("t", projectileState.t.toFixed(2));
-      set("x", projectileState.x.toFixed(2));
-      set("y", Math.max(0, projectileState.y).toFixed(2));
-      set("vx", projectileState.vx.toFixed(2));
-      set("vy", projectileState.vy.toFixed(2));
-      set("v", Math.hypot(projectileState.vx, projectileState.vy).toFixed(2));
-    } else if (scene === "spring") {
-      const omega = Math.sqrt(Number(ui.springK.value || 1.2) / SPRING.mass);
-      set("t", springState.t.toFixed(2));
-      set("x", springState.x.toFixed(2));
-      set("v", springState.v.toFixed(2));
-      set("a", springState.a.toFixed(2));
-      set("T", (2 * Math.PI / omega).toFixed(2));
-      set("ω", omega.toFixed(2));
-    } else if (scene === "collision") {
-      const mass2 = COLLISION.mass1 * Number(ui.massRatio.value || 1.5);
-      set("t", collisionState.t.toFixed(2));
-      set("v1", collisionState.v1.toFixed(2));
-      set("v2", collisionState.v2.toFixed(2));
-      set("P", (COLLISION.mass1 * collisionState.v1 + mass2 * collisionState.v2).toFixed(2));
-      set("K", (0.5 * COLLISION.mass1 * collisionState.v1 ** 2
-        + 0.5 * mass2 * collisionState.v2 ** 2).toFixed(2));
-      set("mr", Number(ui.massRatio.value || 1.5).toFixed(2));
-    } else if (scene === "helix") {
-      const omega = Math.abs(chargeSign() * OMEGA_BASE * fieldStrength());
-      const vPerp = Math.hypot(helixState.velocity.x, helixState.velocity.y);
-      set("t", helixState.t.toFixed(2));
-      set("v", (helixState.speed / PX_PER_M).toFixed(2));
-      set("vp", (helixState.velocity.z / PX_PER_M).toFixed(2));
-      set("vt", (vPerp / PX_PER_M).toFixed(2));
-      set("r", (vPerp / (omega * PX_PER_M)).toFixed(2));
-      set("T", (2 * Math.PI / omega).toFixed(2));
-      set("n", String(Math.floor(helixState.turns) + 1));
-    } else if (scene === "tower") {
-      const state = towerState;
-      set("t", state.t.toFixed(2));
-      set("wave", String(state.wave));
-      set("n", String(state.enemies.length));
-      set("hp", String(Math.max(0, state.baseHp)));
-      set("shots", String(state.shots));
-      set("hits", String(state.hits));
-      set("acc", state.shots > 0 ? (state.hits / state.shots * 100).toFixed(0) : "—");
-      set("g", String(TD.gravity));
-    } else {
-      set("t", frictionState.t.toFixed(2));
-      set("v1", frictionState.velocityBlock.toFixed(2));
-      set("v2", frictionState.velocityBoard.toFixed(2));
-      set("vr", (frictionState.velocityBlock - frictionState.velocityBoard).toFixed(2));
-      set("srel", frictionState.srel.toFixed(2));
-      set("f", Math.abs(frictionState.friction).toFixed(2));
-      set("Fext", frictionState.externalForce.toFixed(2));
-    }
-    if (solveMs > 0) ui.solveTime.textContent = `${solveMs.toFixed(1)} ms / solve`;
   }
 
   function updateInterface() {
@@ -3060,7 +2864,6 @@
     const dynamicScene = solveDynamic();
     for (const element of dynamicScene.positions) drawElement(element);
 
-    ui.energyLabels.value = dynamicEnergy.toFixed(2);
     drawOverlay();
   }
 
@@ -3088,8 +2891,6 @@
       else if (scene === "collision") stepCollision(dt);
       else if (scene === "helix") stepHelix(dt);
       else stepFriction(dt);
-      updateEnergy(solution ? solution.parts || {} : {});
-      updateReadouts(false);
       if (solveMs > 0) ui.solveTime.textContent = `${solveMs.toFixed(1)} ms / solve`;
     }
     render();
@@ -3196,7 +2997,6 @@
     orbitState.position.y = CIRCLE.y + dy / len * r;
     orbitState.omega = orbitState.speed / r;
     staticCache = { key: "", result: null };
-    updateReadouts(true);
   }
 
   // 返回手柄的 base、默认 dx（像素）与 dx 限幅；不同场景共用同一套拖拽逻辑
