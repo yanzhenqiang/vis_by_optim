@@ -3229,15 +3229,15 @@
     const bx = pelvis.x - barW / 2;
     const by = head.y - 34;
     elements.push({
-      id: "war-hp-bg", kind: "rect",
+      id: "war-hp-frame", kind: "rect",
       x: bx, y: by, w: barW, h: barH,
-      fill: "rgba(11,17,23,.75)", stroke: "rgba(126,153,169,.5)", lineWidth: 1,
+      stroke: "rgba(126,153,169,.5)", lineWidth: 1,
     });
     if (state.hp > 0) {
       elements.push({
         id: "war-hp-fill", kind: "rect",
-        x: bx + 2, y: by + 2,
-        w: Math.max(0, (barW - 4) * state.hp / WAR.hpBase), h: barH - 4,
+        x: bx + 1, y: by + 1,
+        w: Math.max(0, (barW - 2) * state.hp / WAR.hpBase), h: barH - 2,
         fill: "#ff786d", stroke: "rgba(0,0,0,0)",
       });
     }
