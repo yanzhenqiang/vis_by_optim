@@ -1272,8 +1272,9 @@
     const state = warState;
     state.t += dt;
 
-    // 姿态: 基础待机, 被击触发 hurt, 倒地后定格
-    if (state.status === "fighting") {
+    // 姿态: 基础待机, 被击触发 hurt; 倒地后播 fall, 播完定格在躺姿
+    state.downT = state.status === "down" ? (state.downT || 0) + dt : 0;
+    if (state.status === "fighting" || state.downT < 0.95) {
       const { targets } = state.player.advance(dt);
       const rootY = STICK.groundY;
       const toWorld = (p) => ({ x: state.rootX + p[0], y: rootY + p[1] });
@@ -1320,6 +1321,7 @@
       state.particles.push({
         x: WIDTH + 20, y,
         vx: (dx / norm) * speed, vy: (dy / norm) * speed,
+        q: Math.random() < 0.5 ? 1 : -1,
         trail: [],
       });
       state.spawnTimer = state.spawnInterval;
@@ -1344,9 +1346,9 @@
           if (dist < 56) absorbed = true;
         } else if (dist < 84) {
           if (field.type === "B") {
-            // 洛伦兹力: q·v×B, B 出纸面 → 粒子画弧线偏走
-            fx += p.vy * WAR.bStrength;
-            fy += -p.vx * WAR.bStrength;
+            // 洛伦兹力: q·v×B, B 出纸面; 正负电荷偏转方向相反
+            fx += p.q * p.vy * WAR.bStrength;
+            fy += -p.q * p.vx * WAR.bStrength;
           } else {
             // 匀强电场向上, 把粒子推飞出屏幕
             fy -= WAR.eStrength;
@@ -3172,7 +3174,8 @@
         });
       }
       elements.push({
-        id: "war-p-dot", kind: "dot", x: p.x, y: p.y, radius: 5, color: "#ff786d",
+        id: "war-p-charge", kind: "node", variant: "charge",
+        x: p.x, y: p.y, sign: p.q,
       });
     }
 
@@ -3188,10 +3191,29 @@
       color: boneColor, lineWidth: 2.2, fill: "rgba(11,17,23,.9)",
     });
 
-    // HP / 分数 / 冷却指示
+    // 血条: 火柴人头顶, 每格一滴血
+    const barW = 96;
+    const barH = 9;
+    const bx = pelvis.x - barW / 2;
+    const by = head.y - 34;
+    elements.push({
+      id: "war-hp-bg", kind: "rect",
+      x: bx, y: by, w: barW, h: barH,
+      fill: "rgba(11,17,23,.75)", stroke: "rgba(126,153,169,.5)", lineWidth: 1,
+    });
+    for (let i = 0; i < state.hp; i += 1) {
+      elements.push({
+        id: `war-hp-seg-${i}`, kind: "rect",
+        x: bx + 2 + i * ((barW - 4) / WAR.hpBase), y: by + 2,
+        w: (barW - 4) / WAR.hpBase - 1.5, h: barH - 4,
+        fill: state.hp <= 2 ? "#ff786d" : "#63e6d4", stroke: "rgba(0,0,0,0)",
+      });
+    }
+
+    // 分数 / 冷却指示
     const avoid = [{ x: pelvis.x, y: pelvis.y - 40, hw: 30, hh: 70 }, ...avoidBase];
-    const hpText = `HP ${state.hp} · 吸收 ${state.score.absorb} · 偏出 ${state.score.deflect} · 波次 ${state.wave}`;
-    elements.push(mkText("war-hp", hpText, 150, 60, state.hp <= 2 ? "#ff786d" : "#8fa3b2", {
+    const hpText = `吸收 ${state.score.absorb} · 偏出 ${state.score.deflect} · 波次 ${state.wave}`;
+    elements.push(mkText("war-hp", hpText, 150, 60, "#8fa3b2", {
       weight: 0.12, w: labelWidth(hpText), h: 18, boxed: true, avoid,
     }));
     const cd = (k) => state.cooldowns[k] > 0 ? `${state.cooldowns[k].toFixed(0)}s` : "就绪";
