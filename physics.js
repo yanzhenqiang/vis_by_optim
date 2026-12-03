@@ -1274,8 +1274,8 @@
     state.t += dt;
 
     // 姿态: 基础待机, 被击触发 hurt; 倒地后播 fall, 播完定格在躺姿
-    state.downT = state.status === "down" ? (state.downT || 0) + dt : 0;
-    if (state.status === "fighting" || state.downT < 0.95) {
+    // fighting 与 down 都持续推进姿态(down 时 base 是躺姿循环)
+    if (true) {
       const { targets } = state.player.advance(dt);
       const rootY = STICK.groundY;
       const toWorld = (p) => ({ x: state.rootX + p[0], y: rootY + p[1] });
@@ -1299,6 +1299,7 @@
         pelvis: { x: pelvisRaw.x, y: pelvisY },
         handL: toWorld(targets.handL),
         handR: toWorld(targets.handR),
+        shoulder: targets.shoulder ? toWorld(targets.shoulder) : null,
         supportX: contactXs.length ? contactXs.reduce((a, b) => a + b) / contactXs.length : pelvisRaw.x,
         forward: 1,
         seed: state.pose || stickSeed({ x: pelvisRaw.x, y: pelvisY }),
@@ -1394,8 +1395,9 @@
         state.particles.splice(i, 1);
         if (state.hp <= 0) {
           state.status = "down";
-          state.player.setBase("idle");
-          state.player.trigger("fall");
+          state.player.setBase("down");
+          state.player.queue = [];
+          state.player.shot = { key: "fall", t: 0 };
         } else {
           state.player.trigger("hurt");
         }

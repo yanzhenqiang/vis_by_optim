@@ -1667,11 +1667,16 @@
         gradient[0] += 6 * comError;
         gradient[2] += 6 * comError;
 
-        // 躯干直立: 肩在骨盆上方, 允许略前倾
-        const upChest = variables[2] - variables[0] - 3 * targets.forward;
-        parts.posture += 3 * upChest * upChest;
-        gradient[2] += 6 * upChest;
-        gradient[0] -= 6 * upChest;
+        if (targets.shoulder) {
+          // 明确给了肩目标(如倒地躺姿) → 躯干直立项关闭
+          attract(2, targets.shoulder, 12, "posture");
+        } else {
+          // 躯干直立: 肩在骨盆上方, 允许略前倾
+          const upChest = variables[2] - variables[0] - 3 * targets.forward;
+          parts.posture += 3 * upChest * upChest;
+          gradient[2] += 6 * upChest;
+          gradient[0] -= 6 * upChest;
+        }
 
         // 手臂摆动目标(挥手时由场景给固定抬手目标)
         if (targets.handL) attract(handL, targets.handL, 1.6, "arms");

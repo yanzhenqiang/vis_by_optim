@@ -44,8 +44,8 @@ const result = {};
 const report = [];
 
 for (const key of Object.keys(ACTIONS)) {
-  const player = new Player(key === "attack" || key === "jump" || key === "hurt" ? "idle" : key);
-  if (player.base === "idle" && key !== "idle") player.trigger(key);
+  const player = new Player(ACTIONS[key].loop ? key : "idle");
+  if (!ACTIONS[key].loop) player.trigger(key);
   let pose = null;
   const frames = [];
   let maxFootPen = 0;   // 接触脚陷入地面深度
@@ -73,6 +73,7 @@ for (const key of Object.keys(ACTIONS)) {
       pelvis: { x: pelvisRaw.x, y: pelvisY },
       handL: toWorld(targets.handL),
       handR: toWorld(targets.handR),
+      shoulder: targets.shoulder ? toWorld(targets.shoulder) : null,
       supportX: contactXs.length ? contactXs.reduce((a, b) => a + b) / contactXs.length : pelvisRaw.x,
       forward: 1,
       seed: pose || seed({ x: pelvisRaw.x, y: pelvisY }),
