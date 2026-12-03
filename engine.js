@@ -1606,6 +1606,134 @@
     }
   }
 
+  // Stickman pose solver. No keyframes anywhere: each frame the joint
+  // positions are the minimum of a small set of objectives — feet on their
+  // gait targets, center of mass over the support area, torso upright, arms
+  // swinging counter-phase, and the pose close to last frame's. Bone lengths
+  // are hard constraints enforced by projection after every Adam step.
+  //
+  // Joint order: pelvis, chest, head, elbowL, handL, elbowR, handR,
+  //              kneeL, footL, kneeR, footR  (11 joints × 2 = 22 variables)
+  class StickmanSolver {
+    constructor() {
+      this.optimizer = new AdamOptimizer({ iterations: 40, learningRate: 0.9 });
+      this.jointCount = 11;
+      // [parent, child, length] — lengths in px
+      this.bones = [
+        [0, 1, 40], [1, 2, 32],
+        [1, 3, 30], [3, 4, 26],
+        [1, 5, 30], [5, 6, 26],
+        [0, 7, 42], [7, 8, 42],
+        [0, 9, 42], [9, 10, 42],
+      ];
+    }
+
+    solve(targets, warmStart) {
+      const n = this.jointCount * 2;
+      const initial = new Float64Array(n);
+      for (let i = 0; i < n; i += 1) {
+        initial[i] = warmStart && warmStart.length === n && Number.isFinite(warmStart[i])
+          ? warmStart[i]
+          : targets.seed[i];
+      }
+
+      const footL = 8 * 2;
+      const footR = 10 * 2;
+      const handL = 4 * 2;
+      const handR = 6 * 2;
+      const kneeL = 7 * 2;
+      const kneeR = 9 * 2;
+      const elbowL = 3 * 2;
+      const elbowR = 5 * 2;
+
+      const evaluate = (variables, gradient) => {
+        const parts = { feet: 0, balance: 0, posture: 0, arms: 0, smooth: 0 };
+        const attract = (index, target, weight, bucket) => {
+          const dx = variables[index] - target.x;
+          const dy = variables[index + 1] - target.y;
+          parts[bucket] += weight * (dx * dx + dy * dy);
+          gradient[index] += 2 * weight * dx;
+          gradient[index + 1] += 2 * weight * dy;
+        };
+
+        attract(footL, targets.footL, 25, "feet");
+        attract(footR, targets.footR, 25, "feet");
+        attract(0, targets.pelvis, 8, "posture");
+
+        // 重心(近似为骨盆与胸腔中点)落在支撑面内
+        const comX = (variables[0] + variables[2]) / 2;
+        const comError = comX - targets.supportX;
+        parts.balance += 6 * comError * comError;
+        gradient[0] += 6 * comError;
+        gradient[2] += 6 * comError;
+
+        // 躯干直立:头在骨盆上方、胸在骨盆上方略前倾
+        const upHead = variables[4] - variables[0];       // head.x − pelvis.x
+        parts.posture += 2 * upHead * upHead;
+        gradient[4] += 4 * upHead;
+        gradient[0] -= 4 * upHead;
+        const upChest = variables[2] - variables[0] - 3 * targets.forward;
+        parts.posture += 3 * upChest * upChest;
+        gradient[2] += 6 * upChest;
+        gradient[0] -= 6 * upChest;
+
+        // 手臂摆动目标(挥手时由场景给固定抬手目标)
+        if (targets.handL) attract(handL, targets.handL, 1.6, "arms");
+        if (targets.handR) attract(handR, targets.handR, 1.6, "arms");
+
+        // 膝盖朝前、手肘朝后的弯曲先验(相对走行方向)
+        const forward = targets.forward;
+        const bend = (joint, parentIdx, childIdx, bucket, dir = 1) => {
+          const ahead = (variables[joint] - (variables[parentIdx] + variables[childIdx]) / 2) * forward * dir;
+          if (ahead < 0) {
+            parts[bucket] += 0.8 * ahead * ahead;
+            gradient[joint] += 1.6 * ahead * forward * dir;
+            gradient[parentIdx] -= 0.8 * ahead * forward * dir;
+            gradient[childIdx] -= 0.8 * ahead * forward * dir;
+          }
+        };
+        bend(kneeL, 0, footL, "posture");
+        bend(kneeR, 0, footR, "posture");
+        bend(elbowL, 2, handL, "arms", -1);   // 手肘向后弯
+        bend(elbowR, 2, handR, "arms", -1);
+
+        if (warmStart && warmStart.length === n) {
+          for (let i = 0; i < n; i += 1) {
+            const d = variables[i] - warmStart[i];
+            parts.smooth += 0.5 * d * d;
+            gradient[i] += d;
+          }
+        }
+        return {
+          total: parts.feet + parts.balance + parts.posture + parts.arms + parts.smooth,
+          parts,
+        };
+      };
+
+      // 硬约束:每根骨头的长度精确不变(几轮松弛投影)
+      const bones = this.bones;
+      const project = (variables) => {
+        for (let pass = 0; pass < 3; pass += 1) {
+          for (const [a, b, length] of bones) {
+            const ia = a * 2;
+            const ib = b * 2;
+            const dx = variables[ib] - variables[ia];
+            const dy = variables[ib + 1] - variables[ia + 1];
+            const dist = Math.hypot(dx, dy) || 1e-6;
+            const fix = (dist - length) / dist / 2;
+            variables[ia] += dx * fix;
+            variables[ia + 1] += dy * fix;
+            variables[ib] -= dx * fix;
+            variables[ib + 1] -= dy * fix;
+          }
+        }
+      };
+
+      project(initial);
+      return this.optimizer.solve(initial, evaluate, project);
+    }
+  }
+
   function solveScene(elements, options = {}, warmStart) {
     const width = options.width ?? 960;
     const height = options.height ?? 600;
@@ -1741,6 +1869,7 @@
   window.OptiEngine = {
     AdamOptimizer, MotionProblem, optimizeLayout, optimizePickup, optimizeLabels,
     AccelSolver, OrbitSolver, LorentzSolver, FrictionSolver, InductionSolver,
-    ProjectileSolver, SpringSolver, CollisionSolver, HelixSolver, ChargeSolver, solveScene,
+    ProjectileSolver, SpringSolver, CollisionSolver, HelixSolver, ChargeSolver, StickmanSolver,
+    solveScene,
   };
 })();

@@ -34,6 +34,8 @@ const defaults = {
   massRatioInput: { value: "1.5" },
   gameEInput: { value: "4" },
   gameBInput: { value: "1" },
+  stickSpeedInput: { value: "1" },
+  stickWaveInput: { checked: false },
 };
 for (const [id, props] of Object.entries(defaults)) Object.assign(fakeElement(id), props);
 
@@ -55,7 +57,7 @@ canvas.setPointerCapture = () => {};
 canvas.releasePointerCapture = () => {};
 
 const sceneNames = ["accel", "orbit", "field", "friction", "induction",
-  "projectile", "spring", "collision", "helix", "game", "tower"];
+  "projectile", "spring", "collision", "helix", "stickman", "game", "tower"];
 const tabs = sceneNames.map((name) => {
   const tab = fakeElement(`tab-${name}`);
   tab.dataset = { scene: name };

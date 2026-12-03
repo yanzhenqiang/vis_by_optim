@@ -8,8 +8,8 @@
   <link rel="stylesheet" href="vendor/katex/katex.min.css">
   <link rel="stylesheet" href="style.css?v=9">
   <script src="vendor/katex/katex.min.js" defer></script>
-  <script src="engine.js?v=13" defer></script>
-  <script src="physics.js?v=28" defer></script>
+  <script src="engine.js?v=14" defer></script>
+  <script src="physics.js?v=29" defer></script>
 </head>
 <body>
   <div class="app-shell">
@@ -32,6 +32,7 @@
         <button class="scene-tab" type="button" role="tab" aria-selected="false" data-scene="spring">弹簧振子</button>
         <button class="scene-tab" type="button" role="tab" aria-selected="false" data-scene="collision">弹性碰撞</button>
         <button class="scene-tab" type="button" role="tab" aria-selected="false" data-scene="helix">螺旋运动 3D</button>
+        <button class="scene-tab" type="button" role="tab" aria-selected="false" data-scene="stickman">火柴人</button>
         <button class="scene-tab" type="button" role="tab" aria-selected="false" data-scene="game">搬运挑战</button>
         <button class="scene-tab" type="button" role="tab" aria-selected="false" data-scene="tower">物理塔防</button>
       </div>
@@ -118,6 +119,15 @@
           <label class="range-control" for="gameBInput" data-scenes="game">
             <span>磁感应强度 B <output id="gameBValue">1.0</output></span>
             <input id="gameBInput" type="range" min="-3" max="3" step="0.1" value="1">
+          </label>
+          <label class="range-control" for="stickSpeedInput" data-scenes="stickman">
+            <span>步速 <output id="stickSpeedValue">1.0 m/s</output></span>
+            <input id="stickSpeedInput" type="range" min="0.4" max="2" step="0.1" value="1">
+          </label>
+          <label class="toggle-control" for="stickWaveInput" data-scenes="stickman">
+            <span><strong>挥手</strong><small>右手举起摆动,左手保持摆动</small></span>
+            <input id="stickWaveInput" type="checkbox">
+            <i aria-hidden="true"></i>
           </label>
           <label class="toggle-control" for="vectorsInput" data-scenes="all">
             <span><strong>显示矢量</strong><small>速度、加速度与向心方向</small></span>

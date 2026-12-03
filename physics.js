@@ -3,7 +3,8 @@
 
   const {
     AccelSolver, OrbitSolver, LorentzSolver, FrictionSolver, InductionSolver,
-    ProjectileSolver, SpringSolver, CollisionSolver, HelixSolver, ChargeSolver, solveScene,
+    ProjectileSolver, SpringSolver, CollisionSolver, HelixSolver, ChargeSolver, StickmanSolver,
+    solveScene,
   } = window.OptiEngine;
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
@@ -42,6 +43,9 @@
     gameEValue: document.getElementById("gameEValue"),
     gameB: document.getElementById("gameBInput"),
     gameBValue: document.getElementById("gameBValue"),
+    stickSpeed: document.getElementById("stickSpeedInput"),
+    stickSpeedValue: document.getElementById("stickSpeedValue"),
+    stickWave: document.getElementById("stickWaveInput"),
     vectors: document.getElementById("vectorsInput"),
     labels: document.getElementById("labelsInput"),
     graph: document.getElementById("graphInput"),
@@ -221,6 +225,13 @@
       formula: String.raw`\min\ \sum_k w_1\lVert v_{k+1}-R(\hat B,\Delta\theta)\,v_k\rVert^2 + w_2(\lVert v_k\rVert-v_0)^2`,
       keys: [["constraint", "绕轴旋转"], ["behavior", "速率不变"], ["plan", "螺旋线"]],
     },
+    stickman: {
+      title: "火柴人 · 走出来的姿态",
+      caption: "STICKMAN · POSE AS OPTIMUM",
+      copy: "没有一帧动画是画出来的：每一帧的 11 个关节位置都是求解器现解的——脚要踩到步态落点、重心要留在支撑面内、躯干要直立、手臂反相摆动、动作要连续。走路只是这组目标的解。✦ 调步速看步频步幅的变化，打开「挥手」试试。",
+      formula: String.raw`\min\ \sum_k \left(w_f\lVert F_i-T_i\rVert^2 + w_b(\bar x_{com}-x_{\text{支撑}})^2 + w_u\lVert\text{直立}\rVert^2 + w_s\lVert J-J_{\text{上帧}}\rVert^2\right)`,
+      keys: [["motion", "脚落点"], ["constraint", "重心平衡"], ["plan", "平滑连续"]],
+    },
     game: {
       title: "搬运挑战 · A 到 B",
       caption: "A → B COURIER",
@@ -247,6 +258,7 @@
   const collisionSolver = new CollisionSolver({ horizon: 16, timeStep: 0.05 });
   const helixSolver = new HelixSolver({ horizon: 14, timeStep: 0.05 });
   const chargeSolver = new ChargeSolver({ horizon: 16, timeStep: 0.05 });
+  const stickmanSolver = new StickmanSolver();
 
   let scene = "accel";
   let accelState = null;
@@ -260,6 +272,7 @@
   let collisionState = null;
   let helixState = null;
   let gameState = null;
+  let stickState = null;
   let currentGameLevel = 0;
   let warmAccel = null;
   let warmOrbit = null;
@@ -508,6 +521,27 @@
     ));
   }
 
+  // 火柴人:步态状态机只决定"下一步脚踩哪",每一帧的姿态由求解器完成
+  const STICK = {
+    groundY: 480, legLength: 84, stepBase: 64, armSwing: 22,
+    left: 70, right: WIDTH - 70,
+  };
+
+  function createStickState() {
+    const x = WIDTH / 2;
+    return {
+      t: 0, x, forward: 1, phase: 0,
+      // 双脚的落点(世界坐标)与摆动进度
+      feet: [
+        { plant: x - 20, from: x - 20, swingT: 1, swingDur: 0.24 },
+        { plant: x + 20, from: x + 20, swingT: 1, swingDur: 0.24 },
+      ],
+      nextFoot: 0,
+      pose: null,   // 求解器输出的 22 维关节向量
+      flinchT: 0,
+    };
+  }
+
   // Hand-rolled perspective projection; the camera orbits the z axis.
   function project3D(point) {
     const cy = Math.cos(helixCamera.yaw);
@@ -644,6 +678,7 @@
     collisionState = createCollisionState();
     helixState = createHelixState();
     gameState = createGameState(currentGameLevel);
+    stickState = createStickState();
     warmAccel = null;
     warmOrbit = null;
     warmField = null;
@@ -1144,6 +1179,128 @@
       solution = null;
       dynamicWarm = null;
     }
+  }
+
+  function stickSpeedPx() {
+    return Number(ui.stickSpeed.value || 1) * 70;
+  }
+
+  // 步态推进:骨盆前移,越过触发线就换脚;返回双脚的落点目标
+  function stickGaitTargets(state, dt) {
+    const speed = stickSpeedPx();
+    const stepLength = STICK.stepBase * (0.6 + 0.4 * speed / 140);
+    state.x += state.forward * speed * dt;
+    state.phase += (speed / (2 * stepLength)) * dt;
+
+    // 到边界掉头,继续走
+    if (state.x > STICK.right) state.forward = -1;
+    else if (state.x < STICK.left) state.forward = 1;
+
+    const targets = [];
+    for (let i = 0; i < 2; i += 1) {
+      const foot = state.feet[i];
+      if (foot.swingT < 1) {
+        // 摆动相:从上一个落点平滑抬脚到新落点
+        foot.swingT = Math.min(1, foot.swingT + dt / foot.swingDur);
+        const k = foot.swingT * foot.swingT * (3 - 2 * foot.swingT);
+        targets.push({
+          x: foot.from + (foot.plant - foot.from) * k,
+          y: STICK.groundY - 18 * Math.sin(Math.PI * foot.swingT),
+        });
+      } else {
+        targets.push({ x: foot.plant, y: STICK.groundY });
+      }
+    }
+
+    // 骨盆超过后脚半步时,后脚进入摆动相
+    const backFoot = state.nextFoot;
+    const back = state.feet[backFoot];
+    if (back.swingT >= 1) {
+      const ahead = (state.x - back.plant) * state.forward;
+      if (ahead > stepLength * 0.5) {
+        back.from = back.plant;
+        back.plant = state.x + state.forward * stepLength;
+        back.swingT = 0;
+        state.nextFoot ^= 1;
+      }
+    }
+    return targets;
+  }
+
+  function stepStick(dt) {
+    const state = stickState;
+    state.t += dt;
+    const feetTargets = stickGaitTargets(state, dt);
+
+    const bob = 2.5 * Math.abs(Math.sin(state.phase * Math.PI * 2));
+    // 骨盆目标高度跟随当前步幅:腿展越开,骨盆必须越低(腿长是硬约束)
+    const spread = Math.max(
+      Math.abs(feetTargets[0].x - state.x),
+      Math.abs(feetTargets[1].x - state.x),
+    );
+    const hipHeight = Math.sqrt(Math.max(STICK.legLength ** 2 - spread ** 2, 30 ** 2));
+    const pelvis = { x: state.x, y: STICK.groundY - hipHeight - bob };
+    const speed = stickSpeedPx();
+    const swing = STICK.armSwing * (0.5 + speed / 280);
+    const forwardPhase = (state.feet[1].plant - state.feet[0].plant) * state.forward;
+    const swingDir = forwardPhase > 0 ? 1 : -1;
+
+    state.flinchT = Math.max(0, state.flinchT - dt);
+    const flinch = state.flinchT > 0 ? state.flinchT / 0.4 : 0;
+
+    const wave = ui.stickWave.checked;
+    const handTargets = wave
+      ? {
+        handL: { x: state.x - 14 * swingDir, y: pelvis.y + 52 },
+        handR: {
+          x: state.x + 34 + 8 * Math.sin(state.t * 6),
+          y: pelvis.y - 66,
+        },
+      }
+      : {
+        handL: { x: state.x + swing * swingDir - state.forward * 26 * flinch, y: pelvis.y + 52 - 30 * flinch },
+        handR: { x: state.x - swing * swingDir - state.forward * 26 * flinch, y: pelvis.y + 52 - 30 * flinch },
+      };
+
+    const stanceFeet = state.feet.filter((f) => f.swingT >= 1);
+    const supportX = stanceFeet.length === 2
+      ? (state.feet[0].plant + state.feet[1].plant) / 2
+      : stanceFeet.length === 1
+        ? stanceFeet[0].plant
+        : (state.feet[0].plant + state.feet[1].plant) / 2;
+
+    const start = performance.now();
+    const solved = stickmanSolver.solve({
+      footL: feetTargets[0],
+      footR: feetTargets[1],
+      pelvis: { x: pelvis.x - state.forward * 20 * flinch, y: pelvis.y },
+      handL: handTargets.handL,
+      handR: handTargets.handR,
+      supportX,
+      forward: state.forward,
+      seed: state.pose || stickSeed(pelvis),
+    }, state.pose);
+    solveMs = solveMs * 0.9 + (performance.now() - start) * 0.1;
+    solution = solved;
+    state.pose = solved.x;
+  }
+
+  // 站立姿态的初始种子
+  function stickSeed(pelvis) {
+    const g = STICK.groundY;
+    return new Float64Array([
+      pelvis.x, pelvis.y,                       // pelvis
+      pelvis.x, pelvis.y - 40,                  // chest
+      pelvis.x, pelvis.y - 72,                  // head
+      pelvis.x - 4, pelvis.y + 2,               // elbowL
+      pelvis.x - 6, pelvis.y + 40,              // handL
+      pelvis.x + 4, pelvis.y + 2,               // elbowR
+      pelvis.x + 6, pelvis.y + 40,              // handR
+      pelvis.x + 4, pelvis.y + 42,              // kneeL
+      pelvis.x - 20, g,                         // footL
+      pelvis.x - 4, pelvis.y + 42,              // kneeR
+      pelvis.x + 20, g,                         // footR
+    ]);
   }
 
   // ---------------------------------------------------------------------------
@@ -1721,6 +1878,24 @@
       weight: 40, w: 620, h: 14,
     }));
     return elements;
+  }
+
+  function buildStaticStick() {
+    return [
+      {
+        id: "stick-ground", kind: "line",
+        points: [{ x: 60, y: STICK.groundY }, { x: 900, y: STICK.groundY }],
+        color: "#3a4854", lineWidth: 2,
+      },
+      {
+        id: "stick-hatch", kind: "line",
+        points: [{ x: 60, y: STICK.groundY + 8 }, { x: 900, y: STICK.groundY + 8 }],
+        color: "rgba(126,153,169,.18)", lineWidth: 1, dash: [10, 10],
+      },
+      mkText("stick-note", "每一帧姿态都是现解的,没有关键帧", 480, 556, "#7f8d9b", {
+        weight: 40, w: 220, h: 14,
+      }),
+    ];
   }
 
   function buildStaticGraph() {
@@ -2739,8 +2914,65 @@
     return elements;
   }
 
+  // 火柴人骨骼:从求解器输出的 22 维关节向量画骨头
+  function buildDynamicStick(avoidBase) {
+    const elements = [];
+    const pose = stickState.pose;
+    if (!pose) return elements;
+    const J = (i) => ({ x: pose[i * 2], y: pose[i * 2 + 1] });
+    const pelvis = J(0);
+    const chest = J(1);
+    const head = J(2);
+
+    const boneColor = "rgba(232,238,243,.9)";
+    const bone = (a, b, w = 2.2) => elements.push({
+      id: `bone-${a}-${b}`, kind: "line", points: [J(a), J(b)], color: boneColor, lineWidth: w,
+    });
+
+    // 支撑面:站姿时双脚连线的投影带 + 重心投影
+    const stance = stickState.feet.filter((f) => f.swingT >= 1);
+    if (stance.length > 0 && ui.vectors.checked) {
+      const lo = Math.min(...stance.map((f) => f.plant)) - 6;
+      const hi = Math.max(...stance.map((f) => f.plant)) + 6;
+      elements.push({
+        id: "stick-support", kind: "line",
+        points: [{ x: lo, y: STICK.groundY + 16 }, { x: hi, y: STICK.groundY + 16 }],
+        color: "rgba(243,201,105,.5)", lineWidth: 2,
+      });
+      const comX = (pelvis.x + chest.x) / 2;
+      elements.push({
+        id: "stick-com", kind: "line",
+        points: [{ x: comX, y: chest.y }, { x: comX, y: STICK.groundY + 14 }],
+        color: "rgba(255,120,109,.4)", lineWidth: 1, dash: [3, 4],
+      });
+    }
+
+    // 骨头:躯干、双臂、双腿
+    bone(0, 1, 2.6);
+    bone(1, 3); bone(3, 4);
+    bone(1, 5); bone(5, 6);
+    bone(0, 7); bone(7, 8);
+    bone(0, 9); bone(9, 10);
+
+    elements.push({
+      id: "stick-head", kind: "circle",
+      x: head.x, y: head.y, radius: 12,
+      color: boneColor, lineWidth: 2.2, fill: "rgba(11,17,23,.9)",
+    });
+
+    if (ui.labels.checked) {
+      const feet = solution && solution.parts ? solution.parts : {};
+      const text = `能量 ${(feet.feet || 0).toFixed(1)} · 平衡 ${(feet.balance || 0).toFixed(1)}`;
+      elements.push(mkText("stick-energy", text, pelvis.x, pelvis.y - 108, "#8fa3b2", {
+        weight: 0.12, w: 130, h: 16, boxed: true,
+        avoid: [{ x: pelvis.x, y: pelvis.y - 40, hw: 30, hh: 70 }, ...avoidBase],
+      }));
+    }
+    return elements;
+  }
+
   function buildGraphDynamic() {
-    if (!ui.graph.checked || scene === "tower" || scene === "helix" || scene === "game") return [];
+    if (!ui.graph.checked || scene === "tower" || scene === "helix" || scene === "game" || scene === "stickman") return [];
     if (scene === "friction") {
       const series = [
         { id: "graph-block", history: frictionState.historyBlock, color: "#63e6d4" },
@@ -2820,6 +3052,7 @@
     spring: buildDynamicSpring,
     collision: buildDynamicCollision,
     helix: buildDynamicHelix,
+    stickman: buildDynamicStick,
     game: buildDynamicGame,
     tower: buildDynamicTower,
   };
@@ -2833,6 +3066,7 @@
     spring: buildStaticSpring,
     collision: buildStaticCollision,
     helix: buildStaticHelix,
+    stickman: buildStaticStick,
     game: buildStaticGame,
     tower: buildStaticTower,
   };
@@ -2849,7 +3083,7 @@
     const key = `${scene}|${ui.graph.checked ? 1 : 0}|${variant}`;
     if (staticCache.key === key && staticCache.result) return staticCache.result;
     const elements = STATIC_BUILDERS[scene]();
-    if (ui.graph.checked && scene !== "tower" && scene !== "helix" && scene !== "game") elements.push(...buildStaticGraph());
+    if (ui.graph.checked && scene !== "tower" && scene !== "helix" && scene !== "game" && scene !== "stickman") elements.push(...buildStaticGraph());
     const result = solveScene(elements, { width: WIDTH, height: HEIGHT, margin: 6 }, null);
     staticCache = { key, result };
     return result;
@@ -3175,6 +3409,7 @@
       else if (scene === "collision") stepCollision(dt);
       else if (scene === "helix") stepHelix(dt);
       else if (scene === "game") stepGame(dt);
+      else if (scene === "stickman") stepStick(dt);
       else stepFriction(dt);
       if (solveMs > 0) ui.solveTime.textContent = `${solveMs.toFixed(1)} ms / solve`;
     }
@@ -3241,6 +3476,11 @@
     warmGame = null;
     render();
   });
+  ui.stickSpeed.addEventListener("input", () => {
+    ui.stickSpeedValue.value = `${Number(ui.stickSpeed.value).toFixed(1)} m/s`;
+    render();
+  });
+  ui.stickWave.addEventListener("change", () => render());
   ui.mu.addEventListener("input", () => {
     ui.muValue.value = Number(ui.mu.value).toFixed(2);
     render();
