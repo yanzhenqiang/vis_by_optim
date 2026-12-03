@@ -2918,19 +2918,35 @@
     });
 
     if (ui.stickFemale.checked) {
-      // 辫子: 头后垂下的一束, 末端带结
+      // xkcd 式头发: 头顶发盖 + 肩长后垂, 中分垂在耳后(面朝 +x, 发垂在 -x 侧)
       elements.push({
-        id: "stick-braid", kind: "polyline",
+        id: "stick-hair-cap", kind: "polyline",
         points: [
-          { x: head.x - 11, y: head.y - 4 },
-          { x: head.x - 18, y: head.y + 12 },
-          { x: head.x - 15, y: head.y + 26 },
+          { x: head.x + 7, y: head.y - 11 },
+          { x: head.x + 1, y: head.y - 15 },
+          { x: head.x - 8, y: head.y - 13 },
+          { x: head.x - 13, y: head.y - 5 },
         ],
-        color: boneColor, lineWidth: 3.2,
+        color: boneColor, lineWidth: 3.4,
       });
       elements.push({
-        id: "stick-braid-tie", kind: "dot",
-        x: head.x - 15, y: head.y + 26, radius: 2.6, color: boneColor,
+        id: "stick-hair-back", kind: "polyline",
+        points: [
+          { x: head.x - 13, y: head.y - 5 },
+          { x: head.x - 16, y: head.y + 12 },
+          { x: head.x - 13, y: head.y + 30 },
+        ],
+        color: boneColor, lineWidth: 3.4,
+      });
+      // 前额另一侧的短发
+      elements.push({
+        id: "stick-hair-front", kind: "polyline",
+        points: [
+          { x: head.x + 7, y: head.y - 11 },
+          { x: head.x + 12, y: head.y - 4 },
+          { x: head.x + 13, y: head.y + 8 },
+        ],
+        color: boneColor, lineWidth: 2.4,
       });
     }
 
