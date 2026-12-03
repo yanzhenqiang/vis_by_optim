@@ -2918,28 +2918,19 @@
     });
 
     if (ui.stickFemale.checked) {
-      // 裙装: 骨盆到膝上的梯形, 随腿摆动
-      const kneeMidY = (J(6).y + J(8).y) / 2;
-      const hipY = pelvis.y + 6;
+      // 辫子: 头后垂下的一束, 末端带结
       elements.push({
-        id: "stick-skirt", kind: "poly",
+        id: "stick-braid", kind: "polyline",
         points: [
-          { x: pelvis.x - 11, y: hipY },
-          { x: pelvis.x + 11, y: hipY },
-          { x: pelvis.x + 26, y: kneeMidY },
-          { x: pelvis.x - 26, y: kneeMidY },
+          { x: head.x - 11, y: head.y - 4 },
+          { x: head.x - 18, y: head.y + 12 },
+          { x: head.x - 15, y: head.y + 26 },
         ],
-        fill: "rgba(255,120,109,.28)", color: "rgba(255,120,109,.7)", lineWidth: 1.4,
+        color: boneColor, lineWidth: 3.2,
       });
-      // 马尾: 头后一小束
       elements.push({
-        id: "stick-ponytail", kind: "polyline",
-        points: [
-          { x: head.x - 10, y: head.y - 2 },
-          { x: head.x - 20, y: head.y + 10 },
-          { x: head.x - 16, y: head.y + 22 },
-        ],
-        color: boneColor, lineWidth: 2,
+        id: "stick-braid-tie", kind: "dot",
+        x: head.x - 15, y: head.y + 26, radius: 2.6, color: boneColor,
       });
     }
 
