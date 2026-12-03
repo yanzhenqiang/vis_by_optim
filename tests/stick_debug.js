@@ -27,7 +27,6 @@ Object.assign(fakeElement("massRatioInput"), { value: "1.5" });
 Object.assign(fakeElement("gameEInput"), { value: "4" });
 Object.assign(fakeElement("gameBInput"), { value: "1" });
 Object.assign(fakeElement("stickSpeedInput"), { value: "1" });
-Object.assign(fakeElement("stickWaveInput"), { checked: false });
 
 // 录制型 2D 上下文:把每一帧的图元存下来
 let ops = [];
@@ -79,6 +78,7 @@ global.requestAnimationFrame = (cb) => { rafCallback = cb; };
 let simTime = 0;
 global.performance = { now: () => simTime };
 global.katex = { render() {} };
+require("../stick.js");
 
 require("../engine.js");
 require("../physics.js");

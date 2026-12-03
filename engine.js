@@ -1656,8 +1656,9 @@
           gradient[index + 1] += 2 * weight * dy;
         };
 
-        attract(footL, targets.footL, 25, "feet");
-        attract(footR, targets.footR, 25, "feet");
+        // 接触地面的脚权重更高: 站相不许滑、不许悬
+        attract(footL, targets.footL, targets.footL.contact ? 80 : 25, "feet");
+        attract(footR, targets.footR, targets.footR.contact ? 80 : 25, "feet");
         attract(0, targets.pelvis, 8, "posture");
 
         // 重心(近似为骨盆与胸腔中点)落在支撑面内

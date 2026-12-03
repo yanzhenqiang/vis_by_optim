@@ -188,3 +188,9 @@ input[type="range"]::-moz-range-thumb { width: 7px; height: 7px; border: 3px sol
   .controls-section .section-title { grid-column: auto; }
   .page-footer { flex-direction: column; }
 }
+
+.action-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 12px 22px 4px; }
+.action-label { color: var(--muted); font-size: 9px; width: 30px; }
+.stick-action { padding: 7px 12px; border: 1px solid var(--line); background: transparent; color: var(--muted); font-size: 10px; cursor: pointer; transition: border-color .18s, background .18s, color .18s; }
+.stick-action:hover { border-color: #5d6c79; color: var(--text); }
+.stick-action.is-active { border-color: var(--cyan); background: var(--cyan-soft); color: var(--cyan); }

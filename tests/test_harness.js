@@ -35,7 +35,6 @@ const defaults = {
   gameEInput: { value: "4" },
   gameBInput: { value: "1" },
   stickSpeedInput: { value: "1" },
-  stickWaveInput: { checked: false },
 };
 for (const [id, props] of Object.entries(defaults)) Object.assign(fakeElement(id), props);
 
@@ -80,6 +79,7 @@ global.performance = { now: () => simTime };
 let simTime = 0;
 
 global.katex = { render() {} };
+require("../stick.js");
 require("../engine.js");
 require("../physics.js");
 
