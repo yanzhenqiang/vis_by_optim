@@ -112,7 +112,7 @@ const boneLines = lines.filter((o) => {
 });
 console.log(`frames dumped: ${snapshots.length}`);
 console.log(`last frame: ${last.length} ops, ${boneLines.length} bone-like segments, ${circles.length} circles`);
-if (boneLines.length < 8) {
+if (boneLines.length < 10) {
   console.log("FAIL: 骨头线段不足,火柴人没画出来");
   process.exit(1);
 }
