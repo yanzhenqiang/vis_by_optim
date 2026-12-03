@@ -561,8 +561,9 @@
       player: new window.StickActions.Player("idle"),
       pose: null,
       rootX: 240,
-      particles: [],        // { x, y, vx, vy, trail }
-      fields: [],           // { type: "B"|"E"|"A", x, y, born }
+      particles: [],        // { x, y, vx, vy, q, trail }
+      seeds: [],            // 射出的技能种子 { type, x, y, tx, ty, vx, vy }
+      fields: [],           // { type: "B"|"E"|"A", x, y, born, r, grow }
       cooldowns: { B: 0, E: 0, A: 0 },
       spawnTimer: 1.2,
       spawnInterval: WAR.spawnBase,
@@ -1307,6 +1308,27 @@
       state.pose = solved.x;
     }
 
+    // 技能种子: 从火柴人射出, 飞到目标点后张开成场(半径渐大)
+    for (let i = state.seeds.length - 1; i >= 0; i -= 1) {
+      const seed = state.seeds[i];
+      seed.x += seed.vx * dt;
+      seed.y += seed.vy * dt;
+      if (Math.hypot(seed.x - seed.tx, seed.y - seed.ty) < 14) {
+        state.fields.push({
+          type: seed.type, x: seed.tx, y: seed.ty,
+          born: state.t, r: 6, grow: true,
+        });
+        state.seeds.splice(i, 1);
+      }
+    }
+    for (const field of state.fields) {
+      if (field.grow) {
+        const full = field.type === "A" ? 56 : 84;
+        field.r = Math.min(full, field.r + dt * 260);
+        if (field.r >= full) field.grow = false;
+      }
+    }
+
     // 冷却与出怪
     for (const key of Object.keys(state.cooldowns)) {
       state.cooldowns[key] = Math.max(0, state.cooldowns[key] - dt);
@@ -1343,8 +1365,8 @@
       for (const field of aliveFields) {
         const dist = Math.hypot(p.x - field.x, p.y - field.y);
         if (field.type === "A") {
-          if (dist < 56) absorbed = true;
-        } else if (dist < 84) {
+          if (dist < field.r) absorbed = true;
+        } else if (dist < field.r) {
           if (field.type === "B") {
             // 洛伦兹力: q·v×B, B 出纸面; 正负电荷偏转方向相反
             fx += p.q * p.vy * WAR.bStrength;
@@ -3110,14 +3132,24 @@
       id: `war-bone-${a}-${b}`, kind: "line", points: [J(a), J(b)], color: boneColor, lineWidth: w,
     });
 
-    // 技能场(带剩余寿命的淡出)
+    // 飞行中的技能种子(小亮点)
+    for (const seed of state.seeds) {
+      const color = seed.type === "B" ? "#7ea6ff" : seed.type === "E" ? "#f3c969" : "#b39ddb";
+      elements.push({
+        id: "war-seed", kind: "circle",
+        x: seed.x, y: seed.y, radius: 5,
+        fill: color,
+      });
+    }
+
+    // 技能场(带剩余寿命的淡出, 半径按张开进度)
     const fade = (f) => Math.max(0.15, 1 - (state.t - f.born) / WAR.fieldLife);
     for (const field of state.fields) {
       const a = fade(field);
       if (field.type === "B") {
         elements.push({
           id: "war-field-b", kind: "circle",
-          x: field.x, y: field.y, radius: 84,
+          x: field.x, y: field.y, radius: field.r,
           color: `rgba(126,166,255,${(0.5 * a).toFixed(2)})`, lineWidth: 1.4, dash: [6, 6],
         });
         for (const [ox, oy] of [[-36, -20], [24, -36], [-8, 16], [40, 20], [-44, 30]]) {
@@ -3133,7 +3165,7 @@
       } else if (field.type === "E") {
         elements.push({
           id: "war-field-e", kind: "circle",
-          x: field.x, y: field.y, radius: 84,
+          x: field.x, y: field.y, radius: field.r,
           color: `rgba(243,201,105,${(0.5 * a).toFixed(2)})`, lineWidth: 1.4, dash: [6, 6],
         });
         for (const oy of [-40, -8, 24]) {
@@ -3148,7 +3180,7 @@
       } else {
         elements.push({
           id: "war-field-a", kind: "circle",
-          x: field.x, y: field.y, radius: 56,
+          x: field.x, y: field.y, radius: field.r,
           fill: `rgba(179,157,219,${(0.12 * a).toFixed(2)})`,
           color: `rgba(179,157,219,${(0.55 * a).toFixed(2)})`, lineWidth: 1.4, dash: [4, 5],
         });
@@ -3201,12 +3233,12 @@
       x: bx, y: by, w: barW, h: barH,
       fill: "rgba(11,17,23,.75)", stroke: "rgba(126,153,169,.5)", lineWidth: 1,
     });
-    for (let i = 0; i < state.hp; i += 1) {
+    if (state.hp > 0) {
       elements.push({
-        id: `war-hp-seg-${i}`, kind: "rect",
-        x: bx + 2 + i * ((barW - 4) / WAR.hpBase), y: by + 2,
-        w: (barW - 4) / WAR.hpBase - 1.5, h: barH - 4,
-        fill: state.hp <= 2 ? "#ff786d" : "#63e6d4", stroke: "rgba(0,0,0,0)",
+        id: "war-hp-fill", kind: "rect",
+        x: bx + 2, y: by + 2,
+        w: Math.max(0, (barW - 4) * state.hp / WAR.hpBase), h: barH - 4,
+        fill: "#ff786d", stroke: "rgba(0,0,0,0)",
       });
     }
 
@@ -3945,11 +3977,18 @@
         return;
       }
       if (warState.status === "fighting" && warState.cooldowns[warSkill] <= 0) {
-        warState.fields.push({
-          type: warSkill,
-          x: clamp(point.x, 60, WIDTH - 60),
-          y: clamp(point.y, 120, STICK.groundY - 40),
-          born: warState.t,
+        // 从骨盆射出种子, 蜘蛛网一样飞过去再张开
+        const pelvisPos2 = warState.pose
+          ? { x: warState.pose[0], y: warState.pose[1] }
+          : { x: warState.rootX, y: STICK.groundY - 80 };
+        const tx = clamp(point.x, 60, WIDTH - 60);
+        const ty = clamp(point.y, 120, STICK.groundY - 40);
+        const dx = tx - pelvisPos2.x;
+        const dy = ty - pelvisPos2.y;
+        const norm = Math.hypot(dx, dy) || 1;
+        warState.seeds.push({
+          type: warSkill, x: pelvisPos2.x, y: pelvisPos2.y, tx, ty,
+          vx: (dx / norm) * 900, vy: (dy / norm) * 900,
         });
         warState.cooldowns[warSkill] = WAR.cooldown;
       }
@@ -4082,11 +4121,18 @@
         return;
       }
       if (warState.status === "fighting" && warState.cooldowns[warSkill] <= 0) {
-        warState.fields.push({
-          type: warSkill,
-          x: clamp(point.x, 60, WIDTH - 60),
-          y: clamp(point.y, 120, STICK.groundY - 40),
-          born: warState.t,
+        // 从骨盆射出种子, 蜘蛛网一样飞过去再张开
+        const pelvisPos2 = warState.pose
+          ? { x: warState.pose[0], y: warState.pose[1] }
+          : { x: warState.rootX, y: STICK.groundY - 80 };
+        const tx = clamp(point.x, 60, WIDTH - 60);
+        const ty = clamp(point.y, 120, STICK.groundY - 40);
+        const dx = tx - pelvisPos2.x;
+        const dy = ty - pelvisPos2.y;
+        const norm = Math.hypot(dx, dy) || 1;
+        warState.seeds.push({
+          type: warSkill, x: pelvisPos2.x, y: pelvisPos2.y, tx, ty,
+          vx: (dx / norm) * 900, vy: (dy / norm) * 900,
         });
         warState.cooldowns[warSkill] = WAR.cooldown;
       }
