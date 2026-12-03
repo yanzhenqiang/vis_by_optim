@@ -8,9 +8,9 @@
   <link rel="stylesheet" href="vendor/katex/katex.min.css">
   <link rel="stylesheet" href="style.css?v=9">
   <script src="vendor/katex/katex.min.js" defer></script>
-  <script src="engine.js?v=14" defer></script>
-  <script src="stick.js?v=1" defer></script>
-  <script src="physics.js?v=29" defer></script>
+  <script src="engine.js?v=15" defer></script>
+  <script src="stick.js?v=2" defer></script>
+  <script src="physics.js?v=30" defer></script>
 </head>
 <body>
   <div class="app-shell">
@@ -123,6 +123,11 @@
           <label class="range-control" for="stickSpeedInput" data-scenes="stickman">
             <span>动作速率 <output id="stickSpeedValue">1.0×</output></span>
             <input id="stickSpeedInput" type="range" min="0.4" max="2" step="0.1" value="1">
+          </label>
+          <label class="toggle-control" for="stickFemaleInput" data-scenes="stickman">
+            <span><strong>裙装 · 女</strong><small>裙摆与马尾,关闭为男</small></span>
+            <input id="stickFemaleInput" type="checkbox">
+            <i aria-hidden="true"></i>
           </label>
           <div class="action-row" data-scenes="stickman">
             <span class="action-label">基础</span>

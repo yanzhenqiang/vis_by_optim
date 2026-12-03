@@ -1606,25 +1606,24 @@
     }
   }
 
-  // Stickman pose solver. No keyframes anywhere: each frame the joint
-  // positions are the minimum of a small set of objectives — feet on their
-  // gait targets, center of mass over the support area, torso upright, arms
-  // swinging counter-phase, and the pose close to last frame's. Bone lengths
-  // are hard constraints enforced by projection after every Adam step.
+  // Stickman pose solver —— 经典火柴人结构: 没有脖子关节, 头只是坐在躯干
+  // 顶端的圆(绘制时派生, 不进求解器)。10 关节 × 2 = 20 个变量。
+  // 每一帧的姿态是一小组目标的最小值: 脚踩落点(接触脚权重更高)、重心在
+  // 支撑面内、躯干直立、手臂摆动、与上帧平滑; 骨长由 project() 硬约束。
   //
-  // Joint order: pelvis, chest, head, elbowL, handL, elbowR, handR,
-  //              kneeL, footL, kneeR, footR  (11 joints × 2 = 22 variables)
+  // 关节顺序: pelvis, shoulder, elbowL, handL, elbowR, handR,
+  //           kneeL, footL, kneeR, footR
   class StickmanSolver {
     constructor() {
       this.optimizer = new AdamOptimizer({ iterations: 40, learningRate: 0.9 });
-      this.jointCount = 11;
-      // [parent, child, length] — lengths in px
+      this.jointCount = 10;
+      // [parent, child, length] —— 长度单位 px
       this.bones = [
-        [0, 1, 40], [1, 2, 32],
-        [1, 3, 30], [3, 4, 26],
-        [1, 5, 30], [5, 6, 26],
-        [0, 7, 42], [7, 8, 42],
-        [0, 9, 42], [9, 10, 42],
+        [0, 1, 52],           // 躯干
+        [1, 2, 30], [2, 3, 26],   // 左臂
+        [1, 4, 30], [4, 5, 26],   // 右臂
+        [0, 6, 42], [6, 7, 42],   // 左腿
+        [0, 8, 42], [8, 9, 42],   // 右腿
       ];
     }
 
@@ -1637,14 +1636,14 @@
           : targets.seed[i];
       }
 
-      const footL = 8 * 2;
-      const footR = 10 * 2;
-      const handL = 4 * 2;
-      const handR = 6 * 2;
-      const kneeL = 7 * 2;
-      const kneeR = 9 * 2;
-      const elbowL = 3 * 2;
-      const elbowR = 5 * 2;
+      const footL = 7 * 2;
+      const footR = 9 * 2;
+      const handL = 3 * 2;
+      const handR = 5 * 2;
+      const kneeL = 6 * 2;
+      const kneeR = 8 * 2;
+      const elbowL = 2 * 2;
+      const elbowR = 4 * 2;
 
       const evaluate = (variables, gradient) => {
         const parts = { feet: 0, balance: 0, posture: 0, arms: 0, smooth: 0 };
@@ -1661,18 +1660,14 @@
         attract(footR, targets.footR, targets.footR.contact ? 80 : 25, "feet");
         attract(0, targets.pelvis, 8, "posture");
 
-        // 重心(近似为骨盆与胸腔中点)落在支撑面内
+        // 重心(近似为骨盆与肩中点)落在支撑面内
         const comX = (variables[0] + variables[2]) / 2;
         const comError = comX - targets.supportX;
         parts.balance += 6 * comError * comError;
         gradient[0] += 6 * comError;
         gradient[2] += 6 * comError;
 
-        // 躯干直立:头在骨盆上方、胸在骨盆上方略前倾
-        const upHead = variables[4] - variables[0];       // head.x − pelvis.x
-        parts.posture += 2 * upHead * upHead;
-        gradient[4] += 4 * upHead;
-        gradient[0] -= 4 * upHead;
+        // 躯干直立: 肩在骨盆上方, 允许略前倾
         const upChest = variables[2] - variables[0] - 3 * targets.forward;
         parts.posture += 3 * upChest * upChest;
         gradient[2] += 6 * upChest;
@@ -1734,6 +1729,7 @@
       return this.optimizer.solve(initial, evaluate, project);
     }
   }
+
 
   function solveScene(elements, options = {}, warmStart) {
     const width = options.width ?? 960;

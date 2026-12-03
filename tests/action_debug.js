@@ -12,7 +12,7 @@ const ROOT_X = 480;
 const LEG = 84;
 const solver = new StickmanSolver();
 
-const BONES = [[0, 1], [1, 2], [1, 3], [3, 4], [1, 5], [5, 6], [0, 7], [7, 8], [0, 9], [9, 10]];
+const BONES = [[0, 1], [1, 2], [2, 3], [1, 4], [4, 5], [0, 6], [6, 7], [0, 8], [8, 9]];
 
 function bonesToOps(pose) {
   const ops = [];
@@ -25,15 +25,16 @@ function bonesToOps(pose) {
       style: "rgba(232,238,243,.9)", w: 2,
     });
   }
-  ops.push({ t: "path", d: [["A", pose[2 * 2], pose[2 * 2 + 1], 12]], style: "rgba(232,238,243,.9)", w: 2 });
+  // 头: 肩正上方的圆(派生, 不是关节)
+  ops.push({ t: "path", d: [["A", pose[1 * 2], pose[1 * 2 + 1] - 13, 13]], style: "rgba(232,238,243,.9)", w: 2 });
   return ops;
 }
 
 function seed(pelvis) {
   return new Float64Array([
-    pelvis.x, pelvis.y, pelvis.x, pelvis.y - 40, pelvis.x, pelvis.y - 72,
-    pelvis.x - 4, pelvis.y + 2, pelvis.x - 6, pelvis.y + 40,
-    pelvis.x + 4, pelvis.y + 2, pelvis.x + 6, pelvis.y + 40,
+    pelvis.x, pelvis.y, pelvis.x, pelvis.y - 52,
+    pelvis.x - 4, pelvis.y - 20, pelvis.x - 8, pelvis.y + 4,
+    pelvis.x + 4, pelvis.y - 20, pelvis.x + 8, pelvis.y + 4,
     pelvis.x + 4, pelvis.y + 42, pelvis.x - 20, GROUND,
     pelvis.x - 4, pelvis.y + 42, pelvis.x + 20, GROUND,
   ]);
@@ -80,10 +81,10 @@ for (const key of Object.keys(ACTIONS)) {
     // 骨长误差
     for (const [a, b] of BONES) {
       const len = Math.hypot(pose[a * 2] - pose[b * 2], pose[a * 2 + 1] - pose[b * 2 + 1]);
-      minBoneErr = Math.min(minBoneErr, Math.abs(len - [40, 32, 30, 26, 30, 26, 42, 42, 42, 42][BONES.indexOf([a, b])]));
+      minBoneErr = Math.min(minBoneErr, Math.abs(len - [52, 30, 26, 30, 26, 42, 42, 42, 42][BONES.indexOf([a, b])]));
     }
-    if (contactL) maxFootPen = Math.max(maxFootPen, Math.abs(pose[8 * 2 + 1] - GROUND));
-    if (contactR) maxFootPen = Math.max(maxFootPen, Math.abs(pose[10 * 2 + 1] - GROUND));
+    if (contactL) maxFootPen = Math.max(maxFootPen, Math.abs(pose[7 * 2 + 1] - GROUND));
+    if (contactR) maxFootPen = Math.max(maxFootPen, Math.abs(pose[9 * 2 + 1] - GROUND));
     frames.push(bonesToOps(pose));
   }
   // 取动作中段两帧

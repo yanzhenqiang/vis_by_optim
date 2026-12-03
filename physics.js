@@ -46,6 +46,7 @@
     stickSpeed: document.getElementById("stickSpeedInput"),
     stickSpeedValue: document.getElementById("stickSpeedValue"),
     stickActions: Array.from(document.querySelectorAll(".stick-action")),
+    stickFemale: document.getElementById("stickFemaleInput"),
     vectors: document.getElementById("vectorsInput"),
     labels: document.getElementById("labelsInput"),
     graph: document.getElementById("graphInput"),
@@ -1232,16 +1233,16 @@
   }
 
 
+  // 站立姿态的初始种子(10 关节: 无头关节, 头绘制时派生)
   function stickSeed(pelvis) {
     const g = STICK.groundY;
     return new Float64Array([
       pelvis.x, pelvis.y,                       // pelvis
-      pelvis.x, pelvis.y - 40,                  // chest
-      pelvis.x, pelvis.y - 72,                  // head
-      pelvis.x - 4, pelvis.y + 2,               // elbowL
-      pelvis.x - 6, pelvis.y + 40,              // handL
-      pelvis.x + 4, pelvis.y + 2,               // elbowR
-      pelvis.x + 6, pelvis.y + 40,              // handR
+      pelvis.x, pelvis.y - 52,                  // shoulder
+      pelvis.x - 4, pelvis.y - 20,              // elbowL
+      pelvis.x - 8, pelvis.y + 4,               // handL
+      pelvis.x + 4, pelvis.y - 20,              // elbowR
+      pelvis.x + 8, pelvis.y + 4,               // handR
       pelvis.x + 4, pelvis.y + 42,              // kneeL
       pelvis.x - 20, g,                         // footL
       pelvis.x - 4, pelvis.y + 42,              // kneeR
@@ -2867,8 +2868,9 @@
     if (!pose) return elements;
     const J = (i) => ({ x: pose[i * 2], y: pose[i * 2 + 1] });
     const pelvis = J(0);
-    const chest = J(1);
-    const head = J(2);
+    const shoulder = J(1);
+    // 头不是关节: 坐在肩正上方的圆(经典火柴人)
+    const head = { x: shoulder.x, y: shoulder.y - 13 };
 
     const boneColor = "rgba(232,238,243,.9)";
     const bone = (a, b, w = 2.2) => elements.push({
@@ -2876,7 +2878,7 @@
     });
 
     // 支撑面:从当前姿态读踩在地面上的脚 + 重心投影
-    const stance = [J(8), J(10)].filter((f) => Math.abs(f.y - STICK.groundY) < 4);
+    const stance = [J(7), J(9)].filter((f) => Math.abs(f.y - STICK.groundY) < 4);
     if (stance.length > 0 && ui.vectors.checked) {
       const lo = Math.min(...stance.map((f) => f.x)) - 6;
       const hi = Math.max(...stance.map((f) => f.x)) + 6;
@@ -2885,10 +2887,10 @@
         points: [{ x: lo, y: STICK.groundY + 16 }, { x: hi, y: STICK.groundY + 16 }],
         color: "rgba(243,201,105,.5)", lineWidth: 2,
       });
-      const comX = (pelvis.x + chest.x) / 2;
+      const comX = (pelvis.x + shoulder.x) / 2;
       elements.push({
         id: "stick-com", kind: "line",
-        points: [{ x: comX, y: chest.y }, { x: comX, y: STICK.groundY + 14 }],
+        points: [{ x: comX, y: shoulder.y }, { x: comX, y: STICK.groundY + 14 }],
         color: "rgba(255,120,109,.4)", lineWidth: 1, dash: [3, 4],
       });
     }
@@ -2902,24 +2904,49 @@
       });
     }
 
-    // 骨头:躯干、脖子、双臂、双腿
+    // 骨头:躯干、双臂、双腿(头不是骨, 是肩上的圆)
     bone(0, 1, 2.6);
-    bone(1, 2, 2.2);
-    bone(1, 3); bone(3, 4);
-    bone(1, 5); bone(5, 6);
-    bone(0, 7); bone(7, 8);
-    bone(0, 9); bone(9, 10);
+    bone(1, 2); bone(2, 3);
+    bone(1, 4); bone(4, 5);
+    bone(0, 6); bone(6, 7);
+    bone(0, 8); bone(8, 9);
 
     elements.push({
       id: "stick-head", kind: "circle",
-      x: head.x, y: head.y, radius: 12,
+      x: head.x, y: head.y, radius: 13,
       color: boneColor, lineWidth: 2.2, fill: "rgba(11,17,23,.9)",
     });
+
+    if (ui.stickFemale.checked) {
+      // 裙装: 骨盆到膝上的梯形, 随腿摆动
+      const kneeMidY = (J(6).y + J(8).y) / 2;
+      const hipY = pelvis.y + 6;
+      elements.push({
+        id: "stick-skirt", kind: "poly",
+        points: [
+          { x: pelvis.x - 11, y: hipY },
+          { x: pelvis.x + 11, y: hipY },
+          { x: pelvis.x + 26, y: kneeMidY },
+          { x: pelvis.x - 26, y: kneeMidY },
+        ],
+        fill: "rgba(255,120,109,.28)", color: "rgba(255,120,109,.7)", lineWidth: 1.4,
+      });
+      // 马尾: 头后一小束
+      elements.push({
+        id: "stick-ponytail", kind: "polyline",
+        points: [
+          { x: head.x - 10, y: head.y - 2 },
+          { x: head.x - 20, y: head.y + 10 },
+          { x: head.x - 16, y: head.y + 22 },
+        ],
+        color: boneColor, lineWidth: 2,
+      });
+    }
 
     if (ui.labels.checked) {
       const feet = solution && solution.parts ? solution.parts : {};
       const text = `能量 ${(feet.feet || 0).toFixed(1)} · 平衡 ${(feet.balance || 0).toFixed(1)}`;
-      elements.push(mkText("stick-energy", text, pelvis.x, pelvis.y - 108, "#8fa3b2", {
+      elements.push(mkText("stick-energy", text, pelvis.x, pelvis.y - 96, "#8fa3b2", {
         weight: 0.12, w: 130, h: 16, boxed: true,
         avoid: [{ x: pelvis.x, y: pelvis.y - 40, hw: 30, hh: 70 }, ...avoidBase],
       }));
@@ -3286,6 +3313,22 @@
       case "rect":
         drawRect(element);
         break;
+      case "poly":
+        if (element.points && element.points.length > 2) {
+          ctx.beginPath();
+          element.points.forEach((point, index) => {
+            if (index === 0) ctx.moveTo(point.x, point.y);
+            else ctx.lineTo(point.x, point.y);
+          });
+          ctx.closePath();
+          if (element.fill) { ctx.fillStyle = element.fill; ctx.fill(); }
+          if (element.color) {
+            ctx.strokeStyle = element.color;
+            ctx.lineWidth = element.lineWidth || 1;
+            ctx.stroke();
+          }
+        }
+        break;
       case "times":
         drawTimes(element);
         break;
@@ -3436,6 +3479,7 @@
     ui.stickSpeedValue.value = `${Number(ui.stickSpeed.value).toFixed(1)}×`;
     render();
   });
+  ui.stickFemale.addEventListener("change", () => render());
   ui.stickActions.forEach((button) => {
     button.addEventListener("click", () => {
       const key = button.dataset.action;
