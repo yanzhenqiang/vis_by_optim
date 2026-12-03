@@ -4,7 +4,7 @@
   const {
     AccelSolver, OrbitSolver, LorentzSolver, FrictionSolver, InductionSolver,
     ProjectileSolver, SpringSolver, CollisionSolver, HelixSolver, ChargeSolver, StickmanSolver,
-    solveScene,
+    WedgeSolver, AtwoodSolver, solveScene,
   } = window.OptiEngine;
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
@@ -47,6 +47,12 @@
     stickSpeedValue: document.getElementById("stickSpeedValue"),
     stickActions: Array.from(document.querySelectorAll(".stick-action")),
     warSkills: Array.from(document.querySelectorAll(".war-skill")),
+    wedgeMuFace: document.getElementById("wedgeMuFaceInput"),
+    wedgeMuFaceValue: document.getElementById("wedgeMuFaceValue"),
+    wedgeMuGround: document.getElementById("wedgeMuGroundInput"),
+    wedgeMuGroundValue: document.getElementById("wedgeMuGroundValue"),
+    atwoodRatio: document.getElementById("atwoodRatioInput"),
+    atwoodRatioValue: document.getElementById("atwoodRatioValue"),
     vectors: document.getElementById("vectorsInput"),
     labels: document.getElementById("labelsInput"),
     graph: document.getElementById("graphInput"),
@@ -233,6 +239,20 @@
       formula: String.raw`\min\ \sum_k \left(w_f\lVert F_i-T_i\rVert^2 + w_b(\bar x_{com}-x_{\text{支撑}})^2 + w_u\lVert\text{直立}\rVert^2 + w_s\lVert J-J_{\text{上帧}}\rVert^2\right)`,
       keys: [["motion", "脚落点"], ["constraint", "重心平衡"], ["plan", "平滑连续"]],
     },
+    wedge: {
+      title: "楔块与斜面滑块",
+      caption: "WEDGE + BLOCK · GENERALIZED COORDINATES",
+      copy: "写出每个物体的笛卡尔坐标会有 4 个未知数加 1 个约束；换成广义坐标（楔子 X、块沿斜面 s）只剩 2 个未知数，约束力直接消失。斜面摩擦和地面摩擦分别调：μ=0 时总动量守恒（盯住 P），μ 大到超过 tanθ 时块粘在斜面上。这就是拉格朗日的做法，只不过让求解器数值解残差。",
+      formula: String.raw`\min\ \sum_k \lVert m(\ddot s + \ddot X\cos\theta) - mg\sin\theta + f_{\text{面}}\rVert^2 + \lVert (M{+}m)\ddot X + m\ddot s\cos\theta + F_{\text{地}}\rVert^2`,
+      keys: [["motion", "沿斜面方向"], ["constraint", "水平方向"], ["plan", "动量涌现"]],
+    },
+    atwood: {
+      title: "阿特伍德机 · 自由度",
+      caption: "ATWOOD · DEGREES OF FREEDOM",
+      copy: "两个物体各有一个坐标，但绳长约束把它们锁成一个自由度 w。拉力 T 从头到尾不出现——它在做功允许的方向上恒为零，所以根本不需要被解出来。2 个坐标 − 1 个约束 = 1 个自由度，这就是分析力学数自由度的方法。",
+      formula: String.raw`\min\ \sum_k \left\lVert (m_1{+}m_2)\frac{w_{k+1}-w_k}{\Delta t} - (m_1-m_2)g \right\rVert^2`,
+      keys: [["motion", "唯一自由度 w"], ["constraint", "绳长约束消失"], ["plan", "拉力不出现"]],
+    },
     stickwar: {
       title: "火柴人守卫 · 技能场",
       caption: "STICKMAN DEFENSE",
@@ -267,6 +287,8 @@
   const helixSolver = new HelixSolver({ horizon: 14, timeStep: 0.05 });
   const chargeSolver = new ChargeSolver({ horizon: 16, timeStep: 0.05 });
   const stickmanSolver = new StickmanSolver();
+  const wedgeSolver = new WedgeSolver({ horizon: 12, timeStep: 0.05 });
+  const atwoodSolver = new AtwoodSolver({ horizon: 12, timeStep: 0.05 });
 
   let scene = "accel";
   let accelState = null;
@@ -282,6 +304,10 @@
   let gameState = null;
   let stickState = null;
   let warState = null;
+  let wedgeState = null;
+  let atwoodState = null;
+  let warmWedge = null;
+  let warmAtwood = null;
   let warSkill = "B";
   let currentGameLevel = 0;
   let warmAccel = null;
@@ -345,11 +371,14 @@
     if (scene === "friction") return 4;
     if (scene === "induction") return 6;
     if (scene === "projectile") return 10;
+    if (scene === "wedge") return 6;
+    if (scene === "atwood") return 5;
     if (scene === "spring") return 2;
     if (scene === "collision") return 4;
     return 3;
   };
-  const graphBipolar = () => scene === "projectile" || scene === "spring" || scene === "collision";
+  const graphBipolar = () => scene === "projectile" || scene === "spring"
+    || scene === "collision" || scene === "wedge" || scene === "atwood";
   const graphTitle = () => {
     if (scene === "projectile") return "vy–t";
     if (scene === "spring") return "x–t";
@@ -531,6 +560,22 @@
     ));
   }
 
+  // 楔块+斜面上的块: 广义坐标(X 楔子, s 块沿斜面), 约束被变量选取消掉
+  const WEDGE = {
+    groundY: 470, baseX: 240, height: 180, width: 260, // px, 斜面 AB 从右上到左下
+    massWedge: 3, massBlock: 1, pxPerMeter: 68, s0: 0.8,
+  };
+  WEDGE.hypot = Math.hypot(WEDGE.width, WEDGE.height);
+  WEDGE.sinT = WEDGE.height / WEDGE.hypot;
+  WEDGE.cosT = WEDGE.width / WEDGE.hypot;
+  WEDGE.maxS = WEDGE.hypot / WEDGE.pxPerMeter - 0.3;
+
+  // 阿特伍德机: 2 坐标 1 约束 → 1 自由度
+  const ATWOOD = {
+    pulleyX: 480, pulleyY: 150, pulleyR: 34, topY: 190, pxPerMeter: 120,
+    mass1: 1, maxDrop: 1.6,
+  };
+
   // 火柴人:动作是固定关键帧序列(stick.js),播放速率由步速滑杆控制,
   // 腿与地面的接触、重心、平滑全部由求解器保证。跑步机模式:人定中间,地面滚动。
   const STICK = {
@@ -710,6 +755,10 @@
     gameState = createGameState(currentGameLevel);
     stickState = createStickState();
     warState = createWarState();
+    wedgeState = { t: 0, X: 0, s: WEDGE.s0, V: 0, u: 0, historyV: [], historyU: [], lastSample: -1 };
+    atwoodState = { t: 0, y: 0, w: 0, history: [], lastSample: -1 };
+    warmWedge = null;
+    warmAtwood = null;
     warmAccel = null;
     warmOrbit = null;
     warmField = null;
@@ -1268,6 +1317,77 @@
     state.pose = solved.x;
   }
 
+
+  function stepWedge(dt) {
+    const start = performance.now();
+    const solved = wedgeSolver.solve(
+      { V: wedgeState.V, u: wedgeState.u },
+      {
+        massWedge: WEDGE.massWedge, massBlock: WEDGE.massBlock,
+        sin: WEDGE.sinT, cos: WEDGE.cosT,
+        muFace: Number(ui.wedgeMuFace.value || 0),
+        muGround: Number(ui.wedgeMuGround.value || 0),
+      },
+      warmWedge,
+    );
+    solveMs = solveMs * 0.9 + (performance.now() - start) * 0.1;
+    solution = solved;
+    warmWedge = solved.x;
+
+    const aX = (solved.x[0] - wedgeState.V) / 0.05;
+    const aS = (solved.x[1] - wedgeState.u) / 0.05;
+    wedgeState.V = clamp(wedgeState.V + aX * dt, -60, 60);
+    wedgeState.u = clamp(wedgeState.u + aS * dt, -60, 60);
+    wedgeState.X += wedgeState.V * dt;
+    wedgeState.s += wedgeState.u * dt;
+    wedgeState.t += dt;
+
+    if (wedgeState.t - wedgeState.lastSample >= 0.04) {
+      wedgeState.lastSample = wedgeState.t;
+      wedgeState.historyV.push({ t: wedgeState.t, v: wedgeState.V });
+      wedgeState.historyU.push({ t: wedgeState.t, v: wedgeState.u });
+      if (wedgeState.historyV.length > 900) {
+        wedgeState.historyV.shift();
+        wedgeState.historyU.shift();
+      }
+    }
+
+    const edgePx = WEDGE.baseX + wedgeState.X * WEDGE.pxPerMeter;
+    if (wedgeState.s >= WEDGE.maxS || edgePx < 40 || edgePx + WEDGE.width > 920) {
+      wedgeState = { t: 0, X: 0, s: WEDGE.s0, V: 0, u: 0, historyV: [], historyU: [], lastSample: -1 };
+      warmWedge = null;
+      solution = null;
+      dynamicWarm = null;
+    }
+  }
+
+  function stepAtwood(dt) {
+    const mass2 = ATWOOD.mass1 * Number(ui.atwoodRatio.value || 1.5);
+    const start = performance.now();
+    const solved = atwoodSolver.solve(
+      { w: atwoodState.w },
+      { mass1: ATWOOD.mass1, mass2 },
+      warmAtwood,
+    );
+    solveMs = solveMs * 0.9 + (performance.now() - start) * 0.1;
+    solution = solved;
+    warmAtwood = solved.x;
+
+    const accel = (solved.x[0] - atwoodState.w) / 0.05;
+    atwoodState.w = clamp(atwoodState.w + accel * dt, -40, 40);
+    atwoodState.y += atwoodState.w * dt;
+    atwoodState.t += dt;
+    atwoodState.a = accel;
+
+    record(atwoodState, atwoodState.w);
+
+    if (Math.abs(atwoodState.y) > ATWOOD.maxDrop) {
+      atwoodState = { t: 0, y: 0, w: 0, history: [], lastSample: -1 };
+      warmAtwood = null;
+      solution = null;
+      dynamicWarm = null;
+    }
+  }
 
   function stepWar(dt) {
     const state = warState;
@@ -2018,6 +2138,48 @@
       },
       mkText("stick-note", "每一帧姿态都是现解的,没有关键帧", 480, 556, "#7f8d9b", {
         weight: 40, w: 220, h: 14,
+      }),
+    ];
+  }
+
+  function buildStaticWedge() {
+    return [
+      {
+        id: "wedge-ground", kind: "line",
+        points: [{ x: 60, y: WEDGE.groundY }, { x: 900, y: WEDGE.groundY }],
+        color: "#3a4854", lineWidth: 2,
+      },
+      {
+        id: "wedge-hatch", kind: "line",
+        points: [{ x: 60, y: WEDGE.groundY + 8 }, { x: 900, y: WEDGE.groundY + 8 }],
+        color: "rgba(126,153,169,.18)", lineWidth: 1, dash: [10, 10],
+      },
+      mkText("wedge-theta", `θ = ${(Math.atan2(WEDGE.height, WEDGE.width) * 180 / Math.PI).toFixed(1)}°`,
+        WEDGE.baseX + 226, WEDGE.groundY - 34, "#7f8d9b", { weight: 40, w: 70, h: 14 }),
+    ];
+  }
+
+  function buildStaticAtwood() {
+    const { pulleyX, pulleyY, pulleyR } = ATWOOD;
+    return [
+      {
+        id: "atwood-ceiling", kind: "line",
+        points: [{ x: pulleyX - 90, y: 60 }, { x: pulleyX + 90, y: 60 }],
+        color: "#3a4854", lineWidth: 2,
+      },
+      {
+        id: "atwood-hanger", kind: "line",
+        points: [{ x: pulleyX, y: 60 }, { x: pulleyX, y: pulleyY - pulleyR }],
+        color: "#3a4854", lineWidth: 2,
+      },
+      {
+        id: "atwood-pulley", kind: "circle",
+        x: pulleyX, y: pulleyY, radius: pulleyR,
+        color: "rgba(150,170,184,.6)", lineWidth: 2,
+      },
+      { id: "atwood-axle", kind: "dot", x: pulleyX, y: pulleyY, radius: 3, color: "#8fa3b2" },
+      mkText("atwood-dof", "2 坐标 − 1 约束 = 1 自由度", pulleyX, 96, "#7f8d9b", {
+        weight: 40, w: 170, h: 14,
       }),
     ];
   }
@@ -3120,6 +3282,145 @@
     return elements;
   }
 
+  function buildDynamicWedge(avoidBase) {
+    const elements = [];
+    const px = WEDGE.pxPerMeter;
+    const wx = WEDGE.baseX + wedgeState.X * px;
+    const A = { x: wx, y: WEDGE.groundY - WEDGE.height };
+    const C = { x: wx, y: WEDGE.groundY };
+    const B = { x: wx + WEDGE.width, y: WEDGE.groundY };
+    // 斜面单位向量: 沿面向下 et, 法向 en(指向斜面外)
+    const et = { x: WEDGE.cosT, y: WEDGE.sinT };
+    const en = { x: -WEDGE.sinT, y: -WEDGE.cosT };
+
+    // 楔子
+    elements.push({
+      id: "wedge-body", kind: "poly",
+      points: [A, B, C],
+      fill: "rgba(126,166,255,.12)", color: "rgba(126,166,255,.6)", lineWidth: 1.6,
+    });
+
+    // 块: 沿斜面 s 处, 法向偏移半个块高
+    const cx = A.x + wedgeState.s * px * et.x + en.x * 10;
+    const cy = A.y + wedgeState.s * px * et.y + en.y * 10;
+    const hx = et.x * 11;
+    const hy = et.y * 11;
+    const nx = en.x * 9;
+    const ny = en.y * 9;
+    elements.push({
+      id: "wedge-block", kind: "poly",
+      points: [
+        { x: cx - hx - nx, y: cy - hy - ny },
+        { x: cx + hx - nx, y: cy + hy - ny },
+        { x: cx + hx + nx, y: cy + hy + ny },
+        { x: cx - hx + nx, y: cy - hy + ny },
+      ],
+      fill: "#63e6d4", color: "rgba(99,230,212,.8)", lineWidth: 1,
+    });
+
+    // 速度矢量: 楔子(水平)与块(楔速+沿面相对速度)
+    if (ui.vectors.checked) {
+      const vLen = clamp(wedgeState.V * 26, -110, 110);
+      if (Math.abs(vLen) > 4) {
+        elements.push(arrowElement("wedge-vec-v", { x: wx + WEDGE.width / 2, y: WEDGE.groundY + 26 },
+          wx + WEDGE.width / 2 + vLen, WEDGE.groundY + 26, "#f3c969"));
+      }
+      const bvx = wedgeState.V + wedgeState.u * WEDGE.cosT;
+      const bvy = wedgeState.u * WEDGE.sinT;
+      const bl = 22;
+      elements.push(arrowElement("wedge-vec-b", { x: cx, y: cy },
+        cx + bvx * bl, cy + bvy * bl, "#63e6d4"));
+    }
+
+    if (ui.labels.checked) {
+      const P = WEDGE.massWedge * wedgeState.V
+        + WEDGE.massBlock * (wedgeState.V + wedgeState.u * WEDGE.cosT);
+      const muF = Number(ui.wedgeMuFace.value || 0);
+      const muG = Number(ui.wedgeMuGround.value || 0);
+      const pText = `P = ${P.toFixed(2)} kg·m/s`;
+      const sText = `s = ${wedgeState.s.toFixed(2)} m · V_楔 = ${wedgeState.V.toFixed(2)} m/s`;
+      const muText = `μ_面 = ${muF.toFixed(2)} · μ_地 = ${muG.toFixed(2)}`;
+      const avoid = [{ x: cx, y: cy, hw: 20, hh: 16 }, ...avoidBase];
+      elements.push(mkText("wedge-label-p", pText, 150, 96, "#f3c969", {
+        weight: 0.12, w: labelWidth(pText), h: 18, boxed: true, avoid,
+      }));
+      elements.push(mkText("wedge-label-s", sText, 160, 122, "#63e6d4", {
+        weight: 0.12, w: labelWidth(sText), h: 18, boxed: true, avoid,
+      }));
+      elements.push(mkText("wedge-label-mu", muText, 156, 148, "#8fa3b2", {
+        weight: 0.12, w: labelWidth(muText), h: 18, boxed: true, avoid,
+      }));
+    }
+    return elements;
+  }
+
+  function buildDynamicAtwood(avoidBase) {
+    const elements = [];
+    const { pulleyX, pulleyY, pulleyR, topY, pxPerMeter, mass1 } = ATWOOD;
+    const ratio = Number(ui.atwoodRatio.value || 1.5);
+    const mass2 = mass1 * ratio;
+    const y1 = topY + atwoodState.y * pxPerMeter;
+    const y2 = topY - atwoodState.y * pxPerMeter;
+    const xL = pulleyX - pulleyR - 18;
+    const xR = pulleyX + pulleyR + 18;
+    const w1 = 26 + mass1 * 8;
+    const w2 = 26 + mass2 * 8;
+
+    // 绳: 左质量顶 → 滑轮上缘 → 右质量顶
+    elements.push({
+      id: "atwood-rope", kind: "polyline",
+      points: [
+        { x: xL, y: y1 },
+        { x: xL, y: pulleyY - pulleyR * 0.4 },
+        { x: pulleyX, y: pulleyY - pulleyR - 2 },
+        { x: xR, y: pulleyY - pulleyR * 0.4 },
+        { x: xR, y: y2 },
+      ],
+      color: "rgba(184,198,209,.7)", lineWidth: 1.6,
+    });
+
+    // 两个质量块
+    elements.push({
+      id: "atwood-m1", kind: "rect",
+      x: xL - w1 / 2, y: y1, w: w1, h: 30,
+      fill: "#63e6d4", stroke: "rgba(99,230,212,.8)", lineWidth: 1,
+    });
+    elements.push({
+      id: "atwood-m2", kind: "rect",
+      x: xR - w2 / 2, y: y2, w: w2, h: 30,
+      fill: "#f3c969", stroke: "rgba(243,201,105,.8)", lineWidth: 1,
+    });
+
+    if (ui.vectors.checked && Math.abs(atwoodState.w) > 0.05) {
+      const vLen = clamp(atwoodState.w * 22, -60, 60);
+      elements.push(arrowElement("atwood-v1", { x: xL - w1 / 2 - 16, y: y1 + 15 },
+        xL - w1 / 2 - 16, y1 + 15 + vLen, "#63e6d4"));
+      elements.push(arrowElement("atwood-v2", { x: xR + w2 / 2 + 16, y: y2 + 15 },
+        xR + w2 / 2 + 16, y2 + 15 - vLen, "#f3c969"));
+    }
+
+    if (ui.labels.checked) {
+      const aText = `a = ${(atwoodState.a || 0).toFixed(2)} m/s²`;
+      const mText = `m₁ = ${mass1} kg · m₂ = ${mass2.toFixed(2)} kg`;
+      const wText = `w = ${atwoodState.w.toFixed(2)} m/s(两质量同此速率)`;
+      const avoid = [
+        { x: xL, y: y1 + 15, hw: w1 / 2 + 6, hh: 22 },
+        { x: xR, y: y2 + 15, hw: w2 / 2 + 6, hh: 22 },
+        ...avoidBase,
+      ];
+      elements.push(mkText("atwood-label-a", aText, pulleyX, pulleyY + pulleyR + 34, "#63e6d4", {
+        weight: 0.12, w: labelWidth(aText), h: 18, boxed: true, avoid,
+      }));
+      elements.push(mkText("atwood-label-m", mText, 170, 96, "#b8c6d1", {
+        weight: 0.12, w: labelWidth(mText), h: 18, boxed: true, avoid,
+      }));
+      elements.push(mkText("atwood-label-w", wText, 180, 122, "#8fa3b2", {
+        weight: 0.12, w: labelWidth(wText), h: 18, boxed: true, avoid,
+      }));
+    }
+    return elements;
+  }
+
   function buildDynamicWar(avoidBase) {
     const state = warState;
     const elements = [];
@@ -3299,6 +3600,25 @@
       });
       return elements;
     }
+    if (scene === "wedge") {
+      const series = [
+        { id: "graph-wv", history: wedgeState.historyV, color: "#f3c969" },
+        { id: "graph-wu", history: wedgeState.historyU, color: "#63e6d4" },
+      ];
+      const elements = [];
+      series.forEach(({ id, history, color }) => {
+        const points = [];
+        for (const sample of history) {
+          if (sample.t > GRAPH.tMax) break;
+          points.push({ x: graphX(sample.t), y: graphYOf(sample.v) });
+        }
+        if (points.length < 2) return;
+        const last = points[points.length - 1];
+        elements.push({ id, kind: "polyline", points, color, lineWidth: 1.6 });
+        elements.push({ id: `${id}-dot`, kind: "dot", x: last.x, y: last.y, radius: 2.6, color });
+      });
+      return elements;
+    }
     if (scene === "collision") {
       const series = [
         { id: "graph-m1", history: collisionState.history1, color: "#63e6d4" },
@@ -3335,7 +3655,8 @@
       : scene === "orbit" ? orbitState
         : scene === "projectile" ? projectileState
           : scene === "spring" ? springState
-            : fieldState;
+            : scene === "atwood" ? atwoodState
+              : fieldState;
     const points = [];
     for (const sample of state.history) {
       if (sample.t > GRAPH.tMax) break;
@@ -3360,6 +3681,8 @@
     collision: buildDynamicCollision,
     helix: buildDynamicHelix,
     stickman: buildDynamicStick,
+    wedge: buildDynamicWedge,
+    atwood: buildDynamicAtwood,
     stickwar: buildDynamicWar,
     game: buildDynamicGame,
     tower: buildDynamicTower,
@@ -3375,6 +3698,8 @@
     collision: buildStaticCollision,
     helix: buildStaticHelix,
     stickman: buildStaticStick,
+    wedge: buildStaticWedge,
+    atwood: buildStaticAtwood,
     stickwar: buildStaticWar,
     game: buildStaticGame,
     tower: buildStaticTower,
@@ -3736,6 +4061,8 @@
       else if (scene === "game") stepGame(dt);
       else if (scene === "stickman") stepStick(dt);
       else if (scene === "stickwar") stepWar(dt);
+      else if (scene === "wedge") stepWedge(dt);
+      else if (scene === "atwood") stepAtwood(dt);
       else stepFriction(dt);
       if (solveMs > 0) ui.solveTime.textContent = `${solveMs.toFixed(1)} ms / solve`;
     }
@@ -3804,6 +4131,22 @@
   });
   ui.stickSpeed.addEventListener("input", () => {
     ui.stickSpeedValue.value = `${Number(ui.stickSpeed.value).toFixed(1)}×`;
+    render();
+  });
+  ui.wedgeMuFace.addEventListener("input", () => {
+    ui.wedgeMuFaceValue.value = Number(ui.wedgeMuFace.value).toFixed(2);
+    render();
+  });
+  ui.wedgeMuGround.addEventListener("input", () => {
+    ui.wedgeMuGroundValue.value = Number(ui.wedgeMuGround.value).toFixed(2);
+    render();
+  });
+  ui.atwoodRatio.addEventListener("input", () => {
+    ui.atwoodRatioValue.value = Number(ui.atwoodRatio.value).toFixed(2);
+    atwoodState = { t: 0, y: 0, w: 0, history: [], lastSample: -1 };
+    warmAtwood = null;
+    solution = null;
+    dynamicWarm = null;
     render();
   });
   ui.warSkills.forEach((button) => {

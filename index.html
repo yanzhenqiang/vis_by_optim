@@ -8,7 +8,7 @@
   <link rel="stylesheet" href="vendor/katex/katex.min.css">
   <link rel="stylesheet" href="style.css?v=9">
   <script src="vendor/katex/katex.min.js" defer></script>
-  <script src="engine.js?v=16" defer></script>
+  <script src="engine.js?v=17" defer></script>
   <script src="stick.js?v=4" defer></script>
   <script src="physics.js?v=33" defer></script>
 </head>
@@ -34,6 +34,8 @@
         <button class="scene-tab" type="button" role="tab" aria-selected="false" data-scene="collision">弹性碰撞</button>
         <button class="scene-tab" type="button" role="tab" aria-selected="false" data-scene="helix">螺旋运动 3D</button>
         <button class="scene-tab" type="button" role="tab" aria-selected="false" data-scene="stickman">火柴人</button>
+        <button class="scene-tab" type="button" role="tab" aria-selected="false" data-scene="wedge">楔块斜面</button>
+        <button class="scene-tab" type="button" role="tab" aria-selected="false" data-scene="atwood">阿特伍德机</button>
         <button class="scene-tab" type="button" role="tab" aria-selected="false" data-scene="stickwar">火柴人守卫</button>
         <button class="scene-tab" type="button" role="tab" aria-selected="false" data-scene="game">搬运挑战</button>
         <button class="scene-tab" type="button" role="tab" aria-selected="false" data-scene="tower">物理塔防</button>
@@ -138,6 +140,18 @@
             <button class="stick-action" type="button" data-action="jump">跳跃</button>
             <button class="stick-action" type="button" data-action="hurt">受击</button>
           </div>
+          <label class="range-control" for="wedgeMuFaceInput" data-scenes="wedge">
+            <span>斜面摩擦 μ_面 <output id="wedgeMuFaceValue">0.00</output></span>
+            <input id="wedgeMuFaceInput" type="range" min="0" max="1" step="0.05" value="0">
+          </label>
+          <label class="range-control" for="wedgeMuGroundInput" data-scenes="wedge">
+            <span>地面摩擦 μ_地 <output id="wedgeMuGroundValue">0.15</output></span>
+            <input id="wedgeMuGroundInput" type="range" min="0" max="1" step="0.05" value="0.15">
+          </label>
+          <label class="range-control" for="atwoodRatioInput" data-scenes="atwood">
+            <span>质量比 m₂/m₁ <output id="atwoodRatioValue">1.50</output></span>
+            <input id="atwoodRatioInput" type="range" min="0.5" max="2.5" step="0.25" value="1.5">
+          </label>
           <div class="action-row" data-scenes="stickwar">
             <span class="action-label">技能</span>
             <button class="war-skill is-active" type="button" data-skill="B">磁场区</button>

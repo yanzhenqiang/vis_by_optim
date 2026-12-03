@@ -1736,6 +1736,157 @@
   }
 
 
+  // Wedge + block on the incline, both with friction. Generalized coordinates
+  // do the Lagrange trick: the block-on-face constraint is eliminated by the
+  // choice of variables (wedge X, block s along the incline), so the normal
+  // forces never appear. The residuals are just d'Alembert force balances;
+  // momentum conservation and the stick/slide threshold are never coded in.
+  class WedgeSolver {
+    constructor({ horizon = 12, timeStep = 0.05 } = {}) {
+      this.horizon = horizon;
+      this.timeStep = timeStep;
+      this.optimizer = new AdamOptimizer({ iterations: 80, learningRate: 0.1 });
+    }
+
+    solve(state, params, warmStart) {
+      const horizon = this.horizon;
+      const dt = this.timeStep;
+      const M = params.massWedge;
+      const m = params.massBlock;
+      const g = params.gravity ?? 9.8;
+      const sinT = params.sin;
+      const cosT = params.cos;
+      const muFace = params.muFace ?? 0;
+      const muGround = params.muGround ?? 0;
+      const smoothing = 0.05;
+
+      // Seed: integrate the residual balances explicitly so Adam only polishes.
+      const initial = new Float64Array(horizon * 2);
+      {
+        let v = state.V;
+        let u = state.u;
+        for (let k = 0; k < horizon; k += 1) {
+          const n = m * g * cosT;
+          const fFace = muFace * n * Math.tanh(u / smoothing);
+          const fGround = muGround * (M + m) * g * Math.tanh(v / smoothing);
+          // s̈ + Ẍcosθ = g·sinθ − f/m;  (M+m)Ẍ + m·s̈cosθ = −F_ground
+          // 解二元小线性系统作种子(这只是种子, 不是答案)
+          const a = 1;
+          const b = cosT;
+          const rhsS = g * sinT - fFace / m;
+          const rhsX = -fGround;
+          // | 1    cosθ | | s̈ |   | rhsS |
+          // | mcosθ M+m | | Ẍ | = | rhsX |
+          const det = (M + m) - m * cosT * cosT;
+          const ddS = (rhsS * (M + m) - b * rhsX) / det;
+          const ddX = (rhsX - m * cosT * rhsS) / det;
+          u += ddS * dt;
+          v += ddX * dt;
+          initial[k * 2] = v;
+          initial[k * 2 + 1] = u;
+        }
+      }
+      if (warmStart && warmStart.length === horizon * 2 && Number.isFinite(warmStart[0])) {
+        initial.set(warmStart);
+      }
+
+      const evaluate = (variables, gradient) => {
+        const parts = { block: 0, wedge: 0 };
+        for (let k = 0; k < horizon; k += 1) {
+          const index = k * 2;
+          const v = variables[index];
+          const u = variables[index + 1];
+          const prevV = k === 0 ? state.V : variables[index - 2];
+          const prevU = k === 0 ? state.u : variables[index - 1];
+          const aX = (v - prevV) / dt;
+          const aS = (u - prevU) / dt;
+
+          const n = m * g * cosT + m * aX * sinT;
+          const tanhU = Math.tanh(u / smoothing);
+          const tanhV = Math.tanh(v / smoothing);
+          const fFace = muFace * n * tanhU;
+          const fGround = muGround * (M + m) * g * tanhV;
+          const dfFace = muFace * n * (1 - tanhU * tanhU) / smoothing;
+          const dfGround = muGround * (M + m) * g * (1 - tanhV * tanhV) / smoothing;
+
+          // 达朗贝尔残差(广义坐标方向):
+          const resS = m * (aS + aX * cosT) - m * g * sinT + fFace;
+          const resX = M * aX + m * (aX + aS * cosT) + fGround;
+          parts.block += resS * resS;
+          parts.wedge += resX * resX;
+
+          // 梯度: N 里含 aX 的项对梯度的贡献较小(摩擦小修正), 主项先精确给
+          const dU = 2 * (resS * (m / dt + dfFace) + resX * (m * cosT / dt));
+          const dV = 2 * (resS * (m * cosT / dt) + resX * ((M + m) / dt + dfGround));
+          gradient[index] += dV;
+          gradient[index + 1] += dU;
+          if (k > 0) {
+            gradient[index - 2] -= 2 * (resS * m * cosT / dt + resX * (M + m) / dt);
+            gradient[index - 1] -= 2 * (resS * m / dt + resX * m * cosT / dt);
+          }
+        }
+        return { total: parts.block + parts.wedge, parts };
+      };
+
+      const project = (variables) => {
+        for (let index = 0; index < variables.length; index += 1) {
+          variables[index] = clamp(variables[index], -60, 60);
+        }
+      };
+
+      project(initial);
+      const result = this.optimizer.solve(initial, evaluate, project);
+      return result;
+    }
+  }
+
+  // Atwood machine: two masses, one rope, one pulley. Two coordinates, one
+  // constraint (rope length) — so a single generalized velocity w. The tension
+  // never appears: that is the whole point of generalized coordinates.
+  class AtwoodSolver {
+    constructor({ horizon = 12, timeStep = 0.05 } = {}) {
+      this.horizon = horizon;
+      this.timeStep = timeStep;
+      this.optimizer = new AdamOptimizer({ iterations: 50, learningRate: 0.1 });
+    }
+
+    solve(state, params, warmStart) {
+      const horizon = this.horizon;
+      const dt = this.timeStep;
+      const m1 = params.mass1;
+      const m2 = params.mass2;
+      const g = params.gravity ?? 9.8;
+
+      const initial = new Float64Array(horizon);
+      const accelGuess = (m1 - m2) * g / (m1 + m2);
+      for (let k = 0; k < horizon; k += 1) {
+        initial[k] = warmStart && warmStart.length === horizon && Number.isFinite(warmStart[k])
+          ? warmStart[k]
+          : state.w + accelGuess * (k + 1) * dt;
+      }
+
+      const evaluate = (variables, gradient) => {
+        const parts = { balance: 0 };
+        for (let k = 0; k < horizon; k += 1) {
+          const previous = k === 0 ? state.w : variables[k - 1];
+          // 唯一的自由度 w 上的达朗贝尔残差: 两质量惯性 − 两侧重力差
+          const residual = (m1 + m2) * (variables[k] - previous) / dt - (m1 - m2) * g;
+          parts.balance += residual * residual;
+          gradient[k] += 2 * residual * (m1 + m2) / dt;
+          if (k > 0) gradient[k - 1] -= 2 * residual * (m1 + m2) / dt;
+        }
+        return { total: parts.balance, parts };
+      };
+
+      const project = (variables) => {
+        for (let k = 0; k < horizon; k += 1) variables[k] = clamp(variables[k], -40, 40);
+      };
+
+      project(initial);
+      return this.optimizer.solve(initial, evaluate, project);
+    }
+  }
+
   function solveScene(elements, options = {}, warmStart) {
     const width = options.width ?? 960;
     const height = options.height ?? 600;
@@ -1872,6 +2023,6 @@
     AdamOptimizer, MotionProblem, optimizeLayout, optimizePickup, optimizeLabels,
     AccelSolver, OrbitSolver, LorentzSolver, FrictionSolver, InductionSolver,
     ProjectileSolver, SpringSolver, CollisionSolver, HelixSolver, ChargeSolver, StickmanSolver,
-    solveScene,
+    WedgeSolver, AtwoodSolver, solveScene,
   };
 })();
