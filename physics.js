@@ -2918,35 +2918,31 @@
     });
 
     if (ui.stickFemale.checked) {
-      // xkcd 式头发: 头顶发盖 + 肩长后垂, 中分垂在耳后(面朝 +x, 发垂在 -x 侧)
+      // xkcd 式头发: 实心发块 —— 头顶发盖 + 后脑勺小马尾巴(面朝 +x, 马尾在 -x 侧)
+      const hx = head.x;
+      const hy = head.y;
       elements.push({
-        id: "stick-hair-cap", kind: "polyline",
+        id: "stick-hair-cap", kind: "poly",
         points: [
-          { x: head.x + 7, y: head.y - 11 },
-          { x: head.x + 1, y: head.y - 15 },
-          { x: head.x - 8, y: head.y - 13 },
-          { x: head.x - 13, y: head.y - 5 },
+          { x: hx - 13, y: hy - 1 },
+          { x: hx - 11, y: hy - 9 },
+          { x: hx - 5, y: hy - 15 },
+          { x: hx + 4, y: hy - 15 },
+          { x: hx + 11, y: hy - 9 },
+          { x: hx + 13, y: hy - 1 },
+          { x: hx + 7, y: hy - 5 },
+          { x: hx - 7, y: hy - 5 },
         ],
-        color: boneColor, lineWidth: 3.4,
+        fill: boneColor,
       });
       elements.push({
-        id: "stick-hair-back", kind: "polyline",
+        id: "stick-hair-tail", kind: "poly",
         points: [
-          { x: head.x - 13, y: head.y - 5 },
-          { x: head.x - 16, y: head.y + 12 },
-          { x: head.x - 13, y: head.y + 30 },
+          { x: hx - 12, y: hy - 3 },
+          { x: hx - 23, y: hy + 3 },
+          { x: hx - 12, y: hy + 9 },
         ],
-        color: boneColor, lineWidth: 3.4,
-      });
-      // 前额另一侧的短发
-      elements.push({
-        id: "stick-hair-front", kind: "polyline",
-        points: [
-          { x: head.x + 7, y: head.y - 11 },
-          { x: head.x + 12, y: head.y - 4 },
-          { x: head.x + 13, y: head.y + 8 },
-        ],
-        color: boneColor, lineWidth: 2.4,
+        fill: boneColor,
       });
     }
 
@@ -3774,9 +3770,11 @@
 
   buildPanels();
   resetStates();
-  // 支持 ?scene=helix 之类的直达链接
-  const requested = new URLSearchParams(window.location.search).get("scene");
+  // 支持 ?scene=helix 之类的直达链接; ?female=1 直接女款
+  const params = new URLSearchParams(window.location.search);
+  const requested = params.get("scene");
   if (requested && CONFIG[requested] && requested !== scene) switchScene(requested);
+  if (params.get("female") === "1") ui.stickFemale.checked = true;
   resizeCanvas();
   requestAnimationFrame(frame);
 })();
