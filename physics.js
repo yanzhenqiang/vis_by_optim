@@ -46,7 +46,7 @@
     stickSpeed: document.getElementById("stickSpeedInput"),
     stickSpeedValue: document.getElementById("stickSpeedValue"),
     stickActions: Array.from(document.querySelectorAll(".stick-action")),
-    stickFemale: document.getElementById("stickFemaleInput"),
+    warSkills: Array.from(document.querySelectorAll(".war-skill")),
     vectors: document.getElementById("vectorsInput"),
     labels: document.getElementById("labelsInput"),
     graph: document.getElementById("graphInput"),
@@ -233,6 +233,13 @@
       formula: String.raw`\min\ \sum_k \left(w_f\lVert F_i-T_i\rVert^2 + w_b(\bar x_{com}-x_{\text{支撑}})^2 + w_u\lVert\text{直立}\rVert^2 + w_s\lVert J-J_{\text{上帧}}\rVert^2\right)`,
       keys: [["motion", "脚落点"], ["constraint", "重心平衡"], ["plan", "平滑连续"]],
     },
+    stickwar: {
+      title: "火柴人守卫 · 技能场",
+      caption: "STICKMAN DEFENSE",
+      copy: "带电粒子从右侧直线冲向你。点空地放技能场：磁场区让粒子画弧线偏走，电场区把它们向上推飞，吸收区直接湮灭。拖动火柴人横向躲闪。姿态仍由求解器驱动——被击中触发受击动作，血空就倒地。",
+      formula: String.raw`\min\ \sum_k \lVert m\frac{v_{k+1}-v_k}{\Delta t}-q(E+v_k\times B)\rVert^2`,
+      keys: [["motion", "磁场偏转"], ["constraint", "电场推走"], ["plan", "吸收湮灭"]],
+    },
     game: {
       title: "搬运挑战 · A 到 B",
       caption: "A → B COURIER",
@@ -274,6 +281,8 @@
   let helixState = null;
   let gameState = null;
   let stickState = null;
+  let warState = null;
+  let warSkill = "B";
   let currentGameLevel = 0;
   let warmAccel = null;
   let warmOrbit = null;
@@ -537,6 +546,31 @@
     };
   }
 
+  // 守卫战: 敌人带电粒子直线冲向你; 你放磁场(偏转)/电场(推走)/吸收区(湮灭)
+  const WAR = {
+    rootMin: 100, rootMax: 520, spawnBase: 2.2, hpBase: 5,
+    fieldLife: 5, cooldown: 4,
+    eStrength: 160, bStrength: 2.6,
+  };
+
+  function createWarState() {
+    return {
+      t: 0,
+      hp: WAR.hpBase,
+      status: "fighting",   // fighting | down
+      player: new window.StickActions.Player("idle"),
+      pose: null,
+      rootX: 240,
+      particles: [],        // { x, y, vx, vy, trail }
+      fields: [],           // { type: "B"|"E"|"A", x, y, born }
+      cooldowns: { B: 0, E: 0, A: 0 },
+      spawnTimer: 1.2,
+      spawnInterval: WAR.spawnBase,
+      score: { absorb: 0, deflect: 0 },
+      wave: 1,
+    };
+  }
+
   // Hand-rolled perspective projection; the camera orbits the z axis.
   function project3D(point) {
     const cy = Math.cos(helixCamera.yaw);
@@ -674,6 +708,7 @@
     helixState = createHelixState();
     gameState = createGameState(currentGameLevel);
     stickState = createStickState();
+    warState = createWarState();
     warmAccel = null;
     warmOrbit = null;
     warmField = null;
@@ -1232,6 +1267,122 @@
     state.pose = solved.x;
   }
 
+
+  function stepWar(dt) {
+    const state = warState;
+    state.t += dt;
+
+    // 姿态: 基础待机, 被击触发 hurt, 倒地后定格
+    if (state.status === "fighting") {
+      const { targets } = state.player.advance(dt);
+      const rootY = STICK.groundY;
+      const toWorld = (p) => ({ x: state.rootX + p[0], y: rootY + p[1] });
+      const rawL = toWorld(targets.footL);
+      const rawR = toWorld(targets.footR);
+      const contactL = rawL.y >= rootY - 1;
+      const contactR = rawR.y >= rootY - 1;
+      const footL = { x: rawL.x, y: contactL ? rootY : rawL.y, contact: contactL };
+      const footR = { x: rawR.x, y: contactR ? rootY : rawR.y, contact: contactR };
+      const pelvisRaw = toWorld(targets.pelvis);
+      let pelvisY = pelvisRaw.y;
+      if (contactL || contactR) {
+        const spread = Math.max(contactL ? Math.abs(footL.x - pelvisRaw.x) : 0,
+          contactR ? Math.abs(footR.x - pelvisRaw.x) : 0);
+        pelvisY = Math.max(pelvisY, rootY - Math.sqrt(Math.max(STICK.legLength ** 2 - spread ** 2, 30 ** 2)));
+      }
+      const contactXs = [contactL ? footL.x : null, contactR ? footR.x : null].filter((v) => v !== null);
+      const start = performance.now();
+      const solved = stickmanSolver.solve({
+        footL, footR,
+        pelvis: { x: pelvisRaw.x, y: pelvisY },
+        handL: toWorld(targets.handL),
+        handR: toWorld(targets.handR),
+        supportX: contactXs.length ? contactXs.reduce((a, b) => a + b) / contactXs.length : pelvisRaw.x,
+        forward: 1,
+        seed: state.pose || stickSeed({ x: pelvisRaw.x, y: pelvisY }),
+      }, state.pose);
+      solveMs = solveMs * 0.9 + (performance.now() - start) * 0.1;
+      solution = solved;
+      state.pose = solved.x;
+    }
+
+    // 冷却与出怪
+    for (const key of Object.keys(state.cooldowns)) {
+      state.cooldowns[key] = Math.max(0, state.cooldowns[key] - dt);
+    }
+    state.spawnTimer -= dt;
+    if (state.spawnTimer <= 0 && state.status === "fighting") {
+      const speed = 110 + state.wave * 14 + Math.random() * 30;
+      const y = 150 + Math.random() * 260;
+      const dx = state.rootX - (WIDTH + 20);
+      const dy = STICK.groundY - 60 - y;
+      const norm = Math.hypot(dx, dy) || 1;
+      state.particles.push({
+        x: WIDTH + 20, y,
+        vx: (dx / norm) * speed, vy: (dy / norm) * speed,
+        trail: [],
+      });
+      state.spawnTimer = state.spawnInterval;
+      if (state.wave < 9 && state.t > state.wave * 14) {
+        state.wave += 1;
+        state.spawnInterval = Math.max(0.7, state.spawnInterval * 0.86);
+      }
+    }
+
+    // 粒子运动 + 技能场作用 + 命中
+    const pelvis = state.pose ? { x: state.pose[0], y: state.pose[1] } : { x: state.rootX, y: STICK.groundY - 80 };
+    const aliveFields = state.fields.filter((f) => state.t - f.born < WAR.fieldLife);
+    state.fields = aliveFields;
+    for (let i = state.particles.length - 1; i >= 0; i -= 1) {
+      const p = state.particles[i];
+      let fx = 0;
+      let fy = 0;
+      let absorbed = false;
+      for (const field of aliveFields) {
+        const dist = Math.hypot(p.x - field.x, p.y - field.y);
+        if (field.type === "A") {
+          if (dist < 56) absorbed = true;
+        } else if (dist < 84) {
+          if (field.type === "B") {
+            // 洛伦兹力: q·v×B, B 出纸面 → 粒子画弧线偏走
+            fx += p.vy * WAR.bStrength;
+            fy += -p.vx * WAR.bStrength;
+          } else {
+            // 匀强电场向上, 把粒子推飞出屏幕
+            fy -= WAR.eStrength;
+          }
+        }
+      }
+      if (absorbed) {
+        state.score.absorb += 1;
+        state.particles.splice(i, 1);
+        continue;
+      }
+      p.vx += fx * dt;
+      p.vy += fy * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.trail.push({ x: p.x, y: p.y });
+      if (p.trail.length > 18) p.trail.shift();
+
+      if (state.status === "fighting" && Math.hypot(p.x - pelvis.x, p.y - pelvis.y) < 30) {
+        state.hp -= 1;
+        state.particles.splice(i, 1);
+        if (state.hp <= 0) {
+          state.status = "down";
+          state.player.setBase("idle");
+          state.player.trigger("fall");
+        } else {
+          state.player.trigger("hurt");
+        }
+        continue;
+      }
+      if (p.x < -40 || p.x > WIDTH + 60 || p.y < -40 || p.y > HEIGHT + 40) {
+        state.score.deflect += 1;
+        state.particles.splice(i, 1);
+      }
+    }
+  }
 
   // 站立姿态的初始种子(10 关节: 无头关节, 头绘制时派生)
   function stickSeed(pelvis) {
@@ -1841,6 +1992,19 @@
       },
       mkText("stick-note", "每一帧姿态都是现解的,没有关键帧", 480, 556, "#7f8d9b", {
         weight: 40, w: 220, h: 14,
+      }),
+    ];
+  }
+
+  function buildStaticWar() {
+    return [
+      {
+        id: "war-ground", kind: "line",
+        points: [{ x: 60, y: STICK.groundY }, { x: 900, y: STICK.groundY }],
+        color: "#3a4854", lineWidth: 2,
+      },
+      mkText("war-note", "拖动火柴人躲闪 · 点空地放技能场", 480, 556, "#7f8d9b", {
+        weight: 40, w: 230, h: 14,
       }),
     ];
   }
@@ -2917,34 +3081,7 @@
       color: boneColor, lineWidth: 2.2, fill: "rgba(11,17,23,.9)",
     });
 
-    if (ui.stickFemale.checked) {
-      // xkcd 式头发: 实心发块 —— 头顶发盖 + 后脑勺小马尾巴(面朝 +x, 马尾在 -x 侧)
-      const hx = head.x;
-      const hy = head.y;
-      elements.push({
-        id: "stick-hair-cap", kind: "poly",
-        points: [
-          { x: hx - 13, y: hy - 1 },
-          { x: hx - 11, y: hy - 9 },
-          { x: hx - 5, y: hy - 15 },
-          { x: hx + 4, y: hy - 15 },
-          { x: hx + 11, y: hy - 9 },
-          { x: hx + 13, y: hy - 1 },
-          { x: hx + 7, y: hy - 5 },
-          { x: hx - 7, y: hy - 5 },
-        ],
-        fill: boneColor,
-      });
-      elements.push({
-        id: "stick-hair-tail", kind: "poly",
-        points: [
-          { x: hx - 12, y: hy - 3 },
-          { x: hx - 23, y: hy + 3 },
-          { x: hx - 12, y: hy + 9 },
-        ],
-        fill: boneColor,
-      });
-    }
+
 
     if (ui.labels.checked) {
       const feet = solution && solution.parts ? solution.parts : {};
@@ -2957,8 +3094,136 @@
     return elements;
   }
 
+  function buildDynamicWar(avoidBase) {
+    const state = warState;
+    const elements = [];
+    const pose = state.pose;
+    if (!pose) return elements;
+    const J = (i) => ({ x: pose[i * 2], y: pose[i * 2 + 1] });
+    const pelvis = J(0);
+    const shoulder = J(1);
+    const head = { x: shoulder.x, y: shoulder.y - 13 };
+    const boneColor = "rgba(232,238,243,.9)";
+    const bone = (a, b, w = 2.2) => elements.push({
+      id: `war-bone-${a}-${b}`, kind: "line", points: [J(a), J(b)], color: boneColor, lineWidth: w,
+    });
+
+    // 技能场(带剩余寿命的淡出)
+    const fade = (f) => Math.max(0.15, 1 - (state.t - f.born) / WAR.fieldLife);
+    for (const field of state.fields) {
+      const a = fade(field);
+      if (field.type === "B") {
+        elements.push({
+          id: "war-field-b", kind: "circle",
+          x: field.x, y: field.y, radius: 84,
+          color: `rgba(126,166,255,${(0.5 * a).toFixed(2)})`, lineWidth: 1.4, dash: [6, 6],
+        });
+        for (const [ox, oy] of [[-36, -20], [24, -36], [-8, 16], [40, 20], [-44, 30]]) {
+          elements.push({
+            id: `war-bx-${ox}-${oy}`, kind: "times",
+            x: field.x + ox, y: field.y + oy, size: 6,
+            color: `rgba(126,166,255,${(0.45 * a).toFixed(2)})`, lineWidth: 1,
+          });
+        }
+        elements.push(mkText("war-field-b-label", "B ⊗", field.x, field.y - 96, "#7ea6ff", {
+          weight: 10, w: 26, h: 12, collide: false,
+        }));
+      } else if (field.type === "E") {
+        elements.push({
+          id: "war-field-e", kind: "circle",
+          x: field.x, y: field.y, radius: 84,
+          color: `rgba(243,201,105,${(0.5 * a).toFixed(2)})`, lineWidth: 1.4, dash: [6, 6],
+        });
+        for (const oy of [-40, -8, 24]) {
+          elements.push(arrowElement(
+            `war-ey-${oy}`, { x: field.x, y: field.y + oy + 22 }, field.x, field.y + oy,
+            `rgba(243,201,105,${(0.5 * a).toFixed(2)})`, 1.4,
+          ));
+        }
+        elements.push(mkText("war-field-e-label", "E ↑", field.x, field.y - 96, "#f3c969", {
+          weight: 10, w: 26, h: 12, collide: false,
+        }));
+      } else {
+        elements.push({
+          id: "war-field-a", kind: "circle",
+          x: field.x, y: field.y, radius: 56,
+          fill: `rgba(179,157,219,${(0.12 * a).toFixed(2)})`,
+          color: `rgba(179,157,219,${(0.55 * a).toFixed(2)})`, lineWidth: 1.4, dash: [4, 5],
+        });
+        elements.push({
+          id: "war-field-a-core", kind: "circle",
+          x: field.x, y: field.y, radius: 18,
+          fill: `rgba(179,157,219,${(0.25 * a).toFixed(2)})`,
+          color: `rgba(179,157,219,${(0.6 * a).toFixed(2)})`, lineWidth: 1,
+        });
+        elements.push(mkText("war-field-a-label", "吸收", field.x, field.y - 68, "#b39ddb", {
+          weight: 10, w: 28, h: 12, collide: false,
+        }));
+      }
+    }
+
+    // 粒子(红色带短拖尾)
+    for (const p of state.particles) {
+      if (p.trail.length > 1) {
+        elements.push({
+          id: "war-p-trail", kind: "polyline",
+          points: p.trail.map((t) => ({ x: t.x, y: t.y })),
+          color: "rgba(255,120,109,.35)", lineWidth: 1.4,
+        });
+      }
+      elements.push({
+        id: "war-p-dot", kind: "dot", x: p.x, y: p.y, radius: 5, color: "#ff786d",
+      });
+    }
+
+    // 火柴人骨架
+    bone(0, 1, 2.6);
+    bone(1, 2); bone(2, 3);
+    bone(1, 4); bone(4, 5);
+    bone(0, 6); bone(6, 7);
+    bone(0, 8); bone(8, 9);
+    elements.push({
+      id: "war-head", kind: "circle",
+      x: head.x, y: head.y, radius: 13,
+      color: boneColor, lineWidth: 2.2, fill: "rgba(11,17,23,.9)",
+    });
+
+    // HP / 分数 / 冷却指示
+    const avoid = [{ x: pelvis.x, y: pelvis.y - 40, hw: 30, hh: 70 }, ...avoidBase];
+    const hpText = `HP ${state.hp} · 吸收 ${state.score.absorb} · 偏出 ${state.score.deflect} · 波次 ${state.wave}`;
+    elements.push(mkText("war-hp", hpText, 150, 60, state.hp <= 2 ? "#ff786d" : "#8fa3b2", {
+      weight: 0.12, w: labelWidth(hpText), h: 18, boxed: true, avoid,
+    }));
+    const cd = (k) => state.cooldowns[k] > 0 ? `${state.cooldowns[k].toFixed(0)}s` : "就绪";
+    const cdText = `磁场 ${cd("B")} · 电场 ${cd("E")} · 吸收 ${cd("A")}`;
+    elements.push(mkText("war-cd", cdText, 150, 86, "#7f8d9b", {
+      weight: 0.12, w: labelWidth(cdText), h: 18, boxed: true, avoid,
+    }));
+
+    if (state.status === "down") {
+      elements.push({
+        id: "war-down-panel", kind: "panel",
+        x: WIDTH / 2 - 150, y: HEIGHT / 2 - 40, w: 300, h: 80,
+        fill: "rgba(11,17,23,.9)", stroke: "rgba(255,120,109,.6)",
+      });
+      elements.push({
+        id: "war-down-text", kind: "text", text: "守卫失败", pinned: true, collide: false,
+        x: WIDTH / 2, y: HEIGHT / 2 - 12, anchor: null,
+        color: "#ff786d", font: "600 22px system-ui, sans-serif",
+        align: "center", baseline: "middle",
+      });
+      elements.push({
+        id: "war-down-sub", kind: "text", text: `坚持 ${state.t.toFixed(1)}s · 点重置再来`, pinned: true, collide: false,
+        x: WIDTH / 2, y: HEIGHT / 2 + 18, anchor: null,
+        color: "#8796a2", font: "12px system-ui, sans-serif",
+        align: "center", baseline: "middle",
+      });
+    }
+    return elements;
+  }
+
   function buildGraphDynamic() {
-    if (!ui.graph.checked || scene === "tower" || scene === "helix" || scene === "game" || scene === "stickman") return [];
+    if (!ui.graph.checked || scene === "tower" || scene === "helix" || scene === "game" || scene === "stickman" || scene === "stickwar") return [];
     if (scene === "friction") {
       const series = [
         { id: "graph-block", history: frictionState.historyBlock, color: "#63e6d4" },
@@ -3039,6 +3304,7 @@
     collision: buildDynamicCollision,
     helix: buildDynamicHelix,
     stickman: buildDynamicStick,
+    stickwar: buildDynamicWar,
     game: buildDynamicGame,
     tower: buildDynamicTower,
   };
@@ -3053,6 +3319,7 @@
     collision: buildStaticCollision,
     helix: buildStaticHelix,
     stickman: buildStaticStick,
+    stickwar: buildStaticWar,
     game: buildStaticGame,
     tower: buildStaticTower,
   };
@@ -3069,7 +3336,7 @@
     const key = `${scene}|${ui.graph.checked ? 1 : 0}|${variant}`;
     if (staticCache.key === key && staticCache.result) return staticCache.result;
     const elements = STATIC_BUILDERS[scene]();
-    if (ui.graph.checked && scene !== "tower" && scene !== "helix" && scene !== "game" && scene !== "stickman") elements.push(...buildStaticGraph());
+    if (ui.graph.checked && scene !== "tower" && scene !== "helix" && scene !== "game" && scene !== "stickman" && scene !== "stickwar") elements.push(...buildStaticGraph());
     const result = solveScene(elements, { width: WIDTH, height: HEIGHT, margin: 6 }, null);
     staticCache = { key, result };
     return result;
@@ -3412,6 +3679,7 @@
       else if (scene === "helix") stepHelix(dt);
       else if (scene === "game") stepGame(dt);
       else if (scene === "stickman") stepStick(dt);
+      else if (scene === "stickwar") stepWar(dt);
       else stepFriction(dt);
       if (solveMs > 0) ui.solveTime.textContent = `${solveMs.toFixed(1)} ms / solve`;
     }
@@ -3482,7 +3750,12 @@
     ui.stickSpeedValue.value = `${Number(ui.stickSpeed.value).toFixed(1)}×`;
     render();
   });
-  ui.stickFemale.addEventListener("change", () => render());
+  ui.warSkills.forEach((button) => {
+    button.addEventListener("click", () => {
+      warSkill = button.dataset.skill;
+      ui.warSkills.forEach((b) => b.classList.toggle("is-active", b === button));
+    });
+  });
   ui.stickActions.forEach((button) => {
     button.addEventListener("click", () => {
       const key = button.dataset.action;
@@ -3638,6 +3911,29 @@
       event.preventDefault();
       return;
     }
+    if (scene === "stickwar") {
+      const pelvisPos = warState.pose
+        ? { x: warState.pose[0], y: warState.pose[1] }
+        : { x: warState.rootX, y: STICK.groundY - 80 };
+      if (Math.hypot(point.x - pelvisPos.x, point.y - pelvisPos.y) <= 44) {
+        interaction.dragging = { handle: "war-drag", kind: "war-drag", offsetX: point.x - warState.rootX };
+        canvas.setPointerCapture(event.pointerId);
+        canvas.style.cursor = "grabbing";
+        event.preventDefault();
+        return;
+      }
+      if (warState.status === "fighting" && warState.cooldowns[warSkill] <= 0) {
+        warState.fields.push({
+          type: warSkill,
+          x: clamp(point.x, 60, WIDTH - 60),
+          y: clamp(point.y, 120, STICK.groundY - 40),
+          born: warState.t,
+        });
+        warState.cooldowns[warSkill] = WAR.cooldown;
+      }
+      event.preventDefault();
+      return;
+    }
     const handle = findInteractiveHandle(point);
     if (!handle) {
       // 螺旋场景：没有命中手柄时，拖动即旋转 3D 相机
@@ -3700,6 +3996,11 @@
   canvas.addEventListener("pointermove", (event) => {
     const point = canvasPoint(event);
     if (interaction.dragging) {
+      if (interaction.dragging.kind === "war-drag") {
+        warState.rootX = clamp(point.x - interaction.dragging.offsetX, WAR.rootMin, WAR.rootMax);
+        event.preventDefault();
+        return;
+      }
       if (interaction.dragging.kind === "camera") {
         helixCamera.yaw = interaction.dragging.yawStart + (point.x - interaction.dragging.startX) * 0.009;
         helixCamera.pitch = clamp(
@@ -3747,6 +4048,29 @@
       event.preventDefault();
       return;
     }
+    if (scene === "stickwar") {
+      const pelvisPos = warState.pose
+        ? { x: warState.pose[0], y: warState.pose[1] }
+        : { x: warState.rootX, y: STICK.groundY - 80 };
+      if (Math.hypot(point.x - pelvisPos.x, point.y - pelvisPos.y) <= 44) {
+        interaction.dragging = { handle: "war-drag", kind: "war-drag", offsetX: point.x - warState.rootX };
+        canvas.setPointerCapture(event.pointerId);
+        canvas.style.cursor = "grabbing";
+        event.preventDefault();
+        return;
+      }
+      if (warState.status === "fighting" && warState.cooldowns[warSkill] <= 0) {
+        warState.fields.push({
+          type: warSkill,
+          x: clamp(point.x, 60, WIDTH - 60),
+          y: clamp(point.y, 120, STICK.groundY - 40),
+          born: warState.t,
+        });
+        warState.cooldowns[warSkill] = WAR.cooldown;
+      }
+      event.preventDefault();
+      return;
+    }
     const handle = findInteractiveHandle(point);
     if (handle !== interaction.hover) {
       interaction.hover = handle;
@@ -3774,7 +4098,6 @@
   const params = new URLSearchParams(window.location.search);
   const requested = params.get("scene");
   if (requested && CONFIG[requested] && requested !== scene) switchScene(requested);
-  if (params.get("female") === "1") ui.stickFemale.checked = true;
   resizeCanvas();
   requestAnimationFrame(frame);
 })();

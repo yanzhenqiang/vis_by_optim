@@ -9,8 +9,8 @@
   <link rel="stylesheet" href="style.css?v=9">
   <script src="vendor/katex/katex.min.js" defer></script>
   <script src="engine.js?v=15" defer></script>
-  <script src="stick.js?v=2" defer></script>
-  <script src="physics.js?v=32" defer></script>
+  <script src="stick.js?v=3" defer></script>
+  <script src="physics.js?v=33" defer></script>
 </head>
 <body>
   <div class="app-shell">
@@ -34,6 +34,7 @@
         <button class="scene-tab" type="button" role="tab" aria-selected="false" data-scene="collision">弹性碰撞</button>
         <button class="scene-tab" type="button" role="tab" aria-selected="false" data-scene="helix">螺旋运动 3D</button>
         <button class="scene-tab" type="button" role="tab" aria-selected="false" data-scene="stickman">火柴人</button>
+        <button class="scene-tab" type="button" role="tab" aria-selected="false" data-scene="stickwar">火柴人守卫</button>
         <button class="scene-tab" type="button" role="tab" aria-selected="false" data-scene="game">搬运挑战</button>
         <button class="scene-tab" type="button" role="tab" aria-selected="false" data-scene="tower">物理塔防</button>
       </div>
@@ -124,11 +125,6 @@
             <span>动作速率 <output id="stickSpeedValue">1.0×</output></span>
             <input id="stickSpeedInput" type="range" min="0.4" max="2" step="0.1" value="1">
           </label>
-          <label class="toggle-control" for="stickFemaleInput" data-scenes="stickman">
-            <span><strong>女性 · 头发</strong><small>xkcd 式肩长发型,关闭为男</small></span>
-            <input id="stickFemaleInput" type="checkbox">
-            <i aria-hidden="true"></i>
-          </label>
           <div class="action-row" data-scenes="stickman">
             <span class="action-label">基础</span>
             <button class="stick-action" type="button" data-action="idle">待机</button>
@@ -141,6 +137,12 @@
             <button class="stick-action" type="button" data-action="attack">攻击</button>
             <button class="stick-action" type="button" data-action="jump">跳跃</button>
             <button class="stick-action" type="button" data-action="hurt">受击</button>
+          </div>
+          <div class="action-row" data-scenes="stickwar">
+            <span class="action-label">技能</span>
+            <button class="war-skill is-active" type="button" data-skill="B">磁场区</button>
+            <button class="war-skill" type="button" data-skill="E">电场区</button>
+            <button class="war-skill" type="button" data-skill="A">吸收区</button>
           </div>
           <label class="toggle-control" for="vectorsInput" data-scenes="all">
             <span><strong>显示矢量</strong><small>速度、加速度与向心方向</small></span>

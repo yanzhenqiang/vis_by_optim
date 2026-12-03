@@ -56,7 +56,7 @@ canvas.setPointerCapture = () => {};
 canvas.releasePointerCapture = () => {};
 
 const sceneNames = ["accel", "orbit", "field", "friction", "induction",
-  "projectile", "spring", "collision", "helix", "stickman", "game", "tower"];
+  "projectile", "spring", "collision", "helix", "stickman", "stickwar", "game", "tower"];
 const tabs = sceneNames.map((name) => {
   const tab = fakeElement(`tab-${name}`);
   tab.dataset = { scene: name };
