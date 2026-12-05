@@ -4,7 +4,7 @@
   const {
     AccelSolver, OrbitSolver, LorentzSolver, FrictionSolver, InductionSolver,
     ProjectileSolver, SpringSolver, CollisionSolver, HelixSolver, ChargeSolver, StickmanSolver,
-    WedgeSolver, AtwoodSolver, solveScene,
+    WedgeSolver, solveScene,
   } = window.OptiEngine;
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
@@ -51,8 +51,6 @@
     wedgeMuFaceValue: document.getElementById("wedgeMuFaceValue"),
     wedgeMuGround: document.getElementById("wedgeMuGroundInput"),
     wedgeMuGroundValue: document.getElementById("wedgeMuGroundValue"),
-    atwoodRatio: document.getElementById("atwoodRatioInput"),
-    atwoodRatioValue: document.getElementById("atwoodRatioValue"),
     vectors: document.getElementById("vectorsInput"),
     labels: document.getElementById("labelsInput"),
     graph: document.getElementById("graphInput"),
@@ -246,13 +244,6 @@
       formula: String.raw`\min\ \sum_k \lVert m(\ddot s + \ddot X\cos\theta) - mg\sin\theta + f_{\text{面}}\rVert^2 + \lVert (M{+}m)\ddot X + m\ddot s\cos\theta + F_{\text{地}}\rVert^2`,
       keys: [["motion", "沿斜面方向"], ["constraint", "水平方向"], ["plan", "动量涌现"]],
     },
-    atwood: {
-      title: "阿特伍德机 · 自由度",
-      caption: "ATWOOD · DEGREES OF FREEDOM",
-      copy: "两个物体各有一个坐标，但绳长约束把它们锁成一个自由度 w。拉力 T 从头到尾不出现——它在做功允许的方向上恒为零，所以根本不需要被解出来。2 个坐标 − 1 个约束 = 1 个自由度，这就是分析力学数自由度的方法。",
-      formula: String.raw`\min\ \sum_k \left\lVert (m_1{+}m_2)\frac{w_{k+1}-w_k}{\Delta t} - (m_1-m_2)g \right\rVert^2`,
-      keys: [["motion", "唯一自由度 w"], ["constraint", "绳长约束消失"], ["plan", "拉力不出现"]],
-    },
     stickwar: {
       title: "火柴人守卫 · 技能场",
       caption: "STICKMAN DEFENSE",
@@ -288,7 +279,6 @@
   const chargeSolver = new ChargeSolver({ horizon: 16, timeStep: 0.05 });
   const stickmanSolver = new StickmanSolver();
   const wedgeSolver = new WedgeSolver({ horizon: 12, timeStep: 0.05 });
-  const atwoodSolver = new AtwoodSolver({ horizon: 12, timeStep: 0.05 });
 
   let scene = "accel";
   let accelState = null;
@@ -305,9 +295,7 @@
   let stickState = null;
   let warState = null;
   let wedgeState = null;
-  let atwoodState = null;
   let warmWedge = null;
-  let warmAtwood = null;
   let warSkill = "B";
   let currentGameLevel = 0;
   let warmAccel = null;
@@ -372,13 +360,12 @@
     if (scene === "induction") return 6;
     if (scene === "projectile") return 10;
     if (scene === "wedge") return 6;
-    if (scene === "atwood") return 5;
     if (scene === "spring") return 2;
     if (scene === "collision") return 4;
     return 3;
   };
   const graphBipolar = () => scene === "projectile" || scene === "spring"
-    || scene === "collision" || scene === "wedge" || scene === "atwood";
+    || scene === "collision" || scene === "wedge";
   const graphTitle = () => {
     if (scene === "projectile") return "vy–t";
     if (scene === "spring") return "x–t";
@@ -570,12 +557,6 @@
   WEDGE.cosT = WEDGE.width / WEDGE.hypot;
   WEDGE.maxS = WEDGE.hypot / WEDGE.pxPerMeter - 0.3;
 
-  // 阿特伍德机: 2 坐标 1 约束 → 1 自由度
-  const ATWOOD = {
-    pulleyX: 480, pulleyY: 150, pulleyR: 34, topY: 190, pxPerMeter: 120,
-    mass1: 1, maxDrop: 1.6,
-  };
-
   // 火柴人:动作是固定关键帧序列(stick.js),播放速率由步速滑杆控制,
   // 腿与地面的接触、重心、平滑全部由求解器保证。跑步机模式:人定中间,地面滚动。
   const STICK = {
@@ -756,9 +737,7 @@
     stickState = createStickState();
     warState = createWarState();
     wedgeState = { t: 0, X: 0, s: WEDGE.s0, V: 0, u: 0, historyV: [], historyU: [], lastSample: -1 };
-    atwoodState = { t: 0, y: 0, w: 0, history: [], lastSample: -1 };
     warmWedge = null;
-    warmAtwood = null;
     warmAccel = null;
     warmOrbit = null;
     warmField = null;
@@ -1356,34 +1335,6 @@
     if (wedgeState.s >= WEDGE.maxS || edgePx < 40 || edgePx + WEDGE.width > 920) {
       wedgeState = { t: 0, X: 0, s: WEDGE.s0, V: 0, u: 0, historyV: [], historyU: [], lastSample: -1 };
       warmWedge = null;
-      solution = null;
-      dynamicWarm = null;
-    }
-  }
-
-  function stepAtwood(dt) {
-    const mass2 = ATWOOD.mass1 * Number(ui.atwoodRatio.value || 1.5);
-    const start = performance.now();
-    const solved = atwoodSolver.solve(
-      { w: atwoodState.w },
-      { mass1: ATWOOD.mass1, mass2 },
-      warmAtwood,
-    );
-    solveMs = solveMs * 0.9 + (performance.now() - start) * 0.1;
-    solution = solved;
-    warmAtwood = solved.x;
-
-    const accel = (solved.x[0] - atwoodState.w) / 0.05;
-    atwoodState.w = clamp(atwoodState.w + accel * dt, -40, 40);
-    atwoodState.y += atwoodState.w * dt;
-    atwoodState.t += dt;
-    atwoodState.a = accel;
-
-    record(atwoodState, atwoodState.w);
-
-    if (Math.abs(atwoodState.y) > ATWOOD.maxDrop) {
-      atwoodState = { t: 0, y: 0, w: 0, history: [], lastSample: -1 };
-      warmAtwood = null;
       solution = null;
       dynamicWarm = null;
     }
@@ -2156,31 +2107,6 @@
       },
       mkText("wedge-theta", `θ = ${(Math.atan2(WEDGE.height, WEDGE.width) * 180 / Math.PI).toFixed(1)}°`,
         WEDGE.baseX + 226, WEDGE.groundY - 34, "#7f8d9b", { weight: 40, w: 70, h: 14 }),
-    ];
-  }
-
-  function buildStaticAtwood() {
-    const { pulleyX, pulleyY, pulleyR } = ATWOOD;
-    return [
-      {
-        id: "atwood-ceiling", kind: "line",
-        points: [{ x: pulleyX - 90, y: 60 }, { x: pulleyX + 90, y: 60 }],
-        color: "#3a4854", lineWidth: 2,
-      },
-      {
-        id: "atwood-hanger", kind: "line",
-        points: [{ x: pulleyX, y: 60 }, { x: pulleyX, y: pulleyY - pulleyR }],
-        color: "#3a4854", lineWidth: 2,
-      },
-      {
-        id: "atwood-pulley", kind: "circle",
-        x: pulleyX, y: pulleyY, radius: pulleyR,
-        color: "rgba(150,170,184,.6)", lineWidth: 2,
-      },
-      { id: "atwood-axle", kind: "dot", x: pulleyX, y: pulleyY, radius: 3, color: "#8fa3b2" },
-      mkText("atwood-dof", "2 坐标 − 1 约束 = 1 自由度", pulleyX, 96, "#7f8d9b", {
-        weight: 40, w: 170, h: 14,
-      }),
     ];
   }
 
@@ -3289,9 +3215,9 @@
     const A = { x: wx, y: WEDGE.groundY - WEDGE.height };
     const C = { x: wx, y: WEDGE.groundY };
     const B = { x: wx + WEDGE.width, y: WEDGE.groundY };
-    // 斜面单位向量: 沿面向下 et, 法向 en(指向斜面外)
+    // 斜面单位向量: 沿面向下 et, 法向 en(指向斜面外上方)
     const et = { x: WEDGE.cosT, y: WEDGE.sinT };
-    const en = { x: -WEDGE.sinT, y: -WEDGE.cosT };
+    const en = { x: WEDGE.sinT, y: -WEDGE.cosT };
 
     // 楔子
     elements.push({
@@ -3301,12 +3227,12 @@
     });
 
     // 块: 沿斜面 s 处, 法向偏移半个块高
-    const cx = A.x + wedgeState.s * px * et.x + en.x * 10;
-    const cy = A.y + wedgeState.s * px * et.y + en.y * 10;
-    const hx = et.x * 11;
-    const hy = et.y * 11;
-    const nx = en.x * 9;
-    const ny = en.y * 9;
+    const cx = A.x + wedgeState.s * px * et.x + en.x * 13;
+    const cy = A.y + wedgeState.s * px * et.y + en.y * 13;
+    const hx = et.x * 12;
+    const hy = et.y * 12;
+    const nx = en.x * 12;
+    const ny = en.y * 12;
     elements.push({
       id: "wedge-block", kind: "poly",
       points: [
@@ -3349,73 +3275,6 @@
       }));
       elements.push(mkText("wedge-label-mu", muText, 156, 148, "#8fa3b2", {
         weight: 0.12, w: labelWidth(muText), h: 18, boxed: true, avoid,
-      }));
-    }
-    return elements;
-  }
-
-  function buildDynamicAtwood(avoidBase) {
-    const elements = [];
-    const { pulleyX, pulleyY, pulleyR, topY, pxPerMeter, mass1 } = ATWOOD;
-    const ratio = Number(ui.atwoodRatio.value || 1.5);
-    const mass2 = mass1 * ratio;
-    const y1 = topY + atwoodState.y * pxPerMeter;
-    const y2 = topY - atwoodState.y * pxPerMeter;
-    const xL = pulleyX - pulleyR - 18;
-    const xR = pulleyX + pulleyR + 18;
-    const w1 = 26 + mass1 * 8;
-    const w2 = 26 + mass2 * 8;
-
-    // 绳: 左质量顶 → 滑轮上缘 → 右质量顶
-    elements.push({
-      id: "atwood-rope", kind: "polyline",
-      points: [
-        { x: xL, y: y1 },
-        { x: xL, y: pulleyY - pulleyR * 0.4 },
-        { x: pulleyX, y: pulleyY - pulleyR - 2 },
-        { x: xR, y: pulleyY - pulleyR * 0.4 },
-        { x: xR, y: y2 },
-      ],
-      color: "rgba(184,198,209,.7)", lineWidth: 1.6,
-    });
-
-    // 两个质量块
-    elements.push({
-      id: "atwood-m1", kind: "rect",
-      x: xL - w1 / 2, y: y1, w: w1, h: 30,
-      fill: "#63e6d4", stroke: "rgba(99,230,212,.8)", lineWidth: 1,
-    });
-    elements.push({
-      id: "atwood-m2", kind: "rect",
-      x: xR - w2 / 2, y: y2, w: w2, h: 30,
-      fill: "#f3c969", stroke: "rgba(243,201,105,.8)", lineWidth: 1,
-    });
-
-    if (ui.vectors.checked && Math.abs(atwoodState.w) > 0.05) {
-      const vLen = clamp(atwoodState.w * 22, -60, 60);
-      elements.push(arrowElement("atwood-v1", { x: xL - w1 / 2 - 16, y: y1 + 15 },
-        xL - w1 / 2 - 16, y1 + 15 + vLen, "#63e6d4"));
-      elements.push(arrowElement("atwood-v2", { x: xR + w2 / 2 + 16, y: y2 + 15 },
-        xR + w2 / 2 + 16, y2 + 15 - vLen, "#f3c969"));
-    }
-
-    if (ui.labels.checked) {
-      const aText = `a = ${(atwoodState.a || 0).toFixed(2)} m/s²`;
-      const mText = `m₁ = ${mass1} kg · m₂ = ${mass2.toFixed(2)} kg`;
-      const wText = `w = ${atwoodState.w.toFixed(2)} m/s(两质量同此速率)`;
-      const avoid = [
-        { x: xL, y: y1 + 15, hw: w1 / 2 + 6, hh: 22 },
-        { x: xR, y: y2 + 15, hw: w2 / 2 + 6, hh: 22 },
-        ...avoidBase,
-      ];
-      elements.push(mkText("atwood-label-a", aText, pulleyX, pulleyY + pulleyR + 34, "#63e6d4", {
-        weight: 0.12, w: labelWidth(aText), h: 18, boxed: true, avoid,
-      }));
-      elements.push(mkText("atwood-label-m", mText, 170, 96, "#b8c6d1", {
-        weight: 0.12, w: labelWidth(mText), h: 18, boxed: true, avoid,
-      }));
-      elements.push(mkText("atwood-label-w", wText, 180, 122, "#8fa3b2", {
-        weight: 0.12, w: labelWidth(wText), h: 18, boxed: true, avoid,
       }));
     }
     return elements;
@@ -3655,8 +3514,7 @@
       : scene === "orbit" ? orbitState
         : scene === "projectile" ? projectileState
           : scene === "spring" ? springState
-            : scene === "atwood" ? atwoodState
-              : fieldState;
+            : fieldState;
     const points = [];
     for (const sample of state.history) {
       if (sample.t > GRAPH.tMax) break;
@@ -3682,7 +3540,6 @@
     helix: buildDynamicHelix,
     stickman: buildDynamicStick,
     wedge: buildDynamicWedge,
-    atwood: buildDynamicAtwood,
     stickwar: buildDynamicWar,
     game: buildDynamicGame,
     tower: buildDynamicTower,
@@ -3699,7 +3556,6 @@
     helix: buildStaticHelix,
     stickman: buildStaticStick,
     wedge: buildStaticWedge,
-    atwood: buildStaticAtwood,
     stickwar: buildStaticWar,
     game: buildStaticGame,
     tower: buildStaticTower,
@@ -4062,7 +3918,6 @@
       else if (scene === "stickman") stepStick(dt);
       else if (scene === "stickwar") stepWar(dt);
       else if (scene === "wedge") stepWedge(dt);
-      else if (scene === "atwood") stepAtwood(dt);
       else stepFriction(dt);
       if (solveMs > 0) ui.solveTime.textContent = `${solveMs.toFixed(1)} ms / solve`;
     }
@@ -4139,14 +3994,6 @@
   });
   ui.wedgeMuGround.addEventListener("input", () => {
     ui.wedgeMuGroundValue.value = Number(ui.wedgeMuGround.value).toFixed(2);
-    render();
-  });
-  ui.atwoodRatio.addEventListener("input", () => {
-    ui.atwoodRatioValue.value = Number(ui.atwoodRatio.value).toFixed(2);
-    atwoodState = { t: 0, y: 0, w: 0, history: [], lastSample: -1 };
-    warmAtwood = null;
-    solution = null;
-    dynamicWarm = null;
     render();
   });
   ui.warSkills.forEach((button) => {

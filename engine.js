@@ -1840,53 +1840,6 @@
     }
   }
 
-  // Atwood machine: two masses, one rope, one pulley. Two coordinates, one
-  // constraint (rope length) — so a single generalized velocity w. The tension
-  // never appears: that is the whole point of generalized coordinates.
-  class AtwoodSolver {
-    constructor({ horizon = 12, timeStep = 0.05 } = {}) {
-      this.horizon = horizon;
-      this.timeStep = timeStep;
-      this.optimizer = new AdamOptimizer({ iterations: 50, learningRate: 0.1 });
-    }
-
-    solve(state, params, warmStart) {
-      const horizon = this.horizon;
-      const dt = this.timeStep;
-      const m1 = params.mass1;
-      const m2 = params.mass2;
-      const g = params.gravity ?? 9.8;
-
-      const initial = new Float64Array(horizon);
-      const accelGuess = (m1 - m2) * g / (m1 + m2);
-      for (let k = 0; k < horizon; k += 1) {
-        initial[k] = warmStart && warmStart.length === horizon && Number.isFinite(warmStart[k])
-          ? warmStart[k]
-          : state.w + accelGuess * (k + 1) * dt;
-      }
-
-      const evaluate = (variables, gradient) => {
-        const parts = { balance: 0 };
-        for (let k = 0; k < horizon; k += 1) {
-          const previous = k === 0 ? state.w : variables[k - 1];
-          // 唯一的自由度 w 上的达朗贝尔残差: 两质量惯性 − 两侧重力差
-          const residual = (m1 + m2) * (variables[k] - previous) / dt - (m1 - m2) * g;
-          parts.balance += residual * residual;
-          gradient[k] += 2 * residual * (m1 + m2) / dt;
-          if (k > 0) gradient[k - 1] -= 2 * residual * (m1 + m2) / dt;
-        }
-        return { total: parts.balance, parts };
-      };
-
-      const project = (variables) => {
-        for (let k = 0; k < horizon; k += 1) variables[k] = clamp(variables[k], -40, 40);
-      };
-
-      project(initial);
-      return this.optimizer.solve(initial, evaluate, project);
-    }
-  }
-
   function solveScene(elements, options = {}, warmStart) {
     const width = options.width ?? 960;
     const height = options.height ?? 600;
@@ -2023,6 +1976,6 @@
     AdamOptimizer, MotionProblem, optimizeLayout, optimizePickup, optimizeLabels,
     AccelSolver, OrbitSolver, LorentzSolver, FrictionSolver, InductionSolver,
     ProjectileSolver, SpringSolver, CollisionSolver, HelixSolver, ChargeSolver, StickmanSolver,
-    WedgeSolver, AtwoodSolver, solveScene,
+    WedgeSolver, solveScene,
   };
 })();
